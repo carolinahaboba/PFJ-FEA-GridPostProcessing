@@ -11,6 +11,8 @@ Outputs (in out_dir):
   compare_bands_<patient>.csv      band values: manual, auto, difference, % difference
   compare_cells_<patient>.csv      band x 3x3 cell pressures of both models
   compare_summary_<patient>.csv    per metric: means, mean difference, RMS difference, r
+  compare_errors_<patient>.csv     per model and metric: error of the 0-90 mean, mean and max
+                                   absolute error over the 15-deg bands (+ worst band), RMS, r
   compare_<patient>.txt            the same summary as readable text
   + the usual tables / GIFs / window figures of both models (same colour scale)
 """
@@ -140,6 +142,49 @@ def compare_many(models_in, side, patient, out_dir, femur_axes=None, pf_cutoff_m
                 patient, n, reg, st["n"], ",".join(_g(st[k]) for k in ("mean_a", "mean_b", "diff",
                                                                          "pct", "rms", "r"))))
 
+    # ---------------------------------------------------------------- error table
+    errs = []
+    for n in names[1:]:
+        for reg in ("patella", "femur"):
+            for key, title, unit in METRICS:
+                st = next(x for x in summary if x["model"] == n and x["region"] == reg
+                          and x["metric"] == key)
+                bkey = key[:-2] if key.endswith("_s") else key
+                br = [r for r in band_rows if r[0] == n and r[1] == reg and r[3] == bkey]
+                a = np.array([r[5] for r in br], float)
+                b = np.array([r[6] for r in br], float)
+                ok = np.isfinite(a) & np.isfinite(b)
+                if unit == "norm":                       # positions: absolute error
+                    e = np.abs(b - a)[ok]
+                    band_mean = float(e.mean()) if len(e) else np.nan
+                    band_max = float(e.max()) if len(e) else np.nan
+                    mean_err = st["diff"]
+                else:                                    # magnitudes: % error
+                    ok &= np.abs(a) > 1e-9
+                    e = 100 * np.abs(b - a)[ok] / np.abs(a[ok])
+                    band_mean = float(e.mean()) if len(e) else np.nan
+                    band_max = float(e.max()) if len(e) else np.nan
+                    mean_err = st["pct"]
+                worst = br[int(np.argmax(np.where(ok, np.abs(b - a), -1)))][2] if ok.any() else ""
+                errs.append(dict(model=n, region=reg, metric=key, unit=unit,
+                                 err_of_mean=mean_err, band_mean_abs=band_mean,
+                                 band_max_abs=band_max, worst_band=worst, rms=st["rms"],
+                                 r=st["r"]))
+            cs = cell_stats[n, reg]
+            errs.append(dict(model=n, region=reg, metric="band_cell_pressure", unit="MPa",
+                             err_of_mean=cs["pct"], band_mean_abs=np.nan, band_max_abs=np.nan,
+                             worst_band="", rms=cs["rms"], r=cs["r"]))
+    with open(os.path.join(out_dir, "compare_errors_%s.csv" % patient), "w") as f:
+        f.write("patient,model,region,metric,error_unit,error_of_0_90_mean,"
+                "mean_abs_error_over_bands,max_abs_error_over_bands,worst_band,rms_diff,"
+                "pearson_r\n")
+        for e in errs:
+            f.write("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n" % (
+                patient, e["model"], e["region"], e["metric"],
+                "norm (absolute)" if e["unit"] == "norm" else "%",
+                _g(e["err_of_mean"]), _g(e["band_mean_abs"]), _g(e["band_max_abs"]),
+                e["worst_band"], _g(e["rms"]), _g(e["r"])))
+
     pct = lambda v: "" if not np.isfinite(v) else "%+.1f%%" % v
     rr = lambda v: "" if not np.isfinite(v) else "%.3f" % v
     L = ["PFJ-FEA comparison - %s   (reference: %s; knee %s)" % (patient, ref, side), "=" * 78,
@@ -163,6 +208,23 @@ def compare_many(models_in, side, patient, out_dir, femur_axes=None, pf_cutoff_m
             line += " %22s" % ("r=%s  %.0f%%" % (rr(cs["r"]), 100 * cs["agree_contact"]))
         L.append(line)
         L.append("")
+    L.append("ERRORS vs %s  (magnitudes in %%, CoP positions as absolute difference 0-1)" % ref)
+    L.append("  error of mean = difference of the 0-90 deg mean; bands = mean / max absolute "
+             "error over the six 15-deg bands")
+    for n in names[1:]:
+        L.append("  %s" % n)
+        for reg in ("patella", "femur"):
+            for e in [x for x in errs if x["model"] == n and x["region"] == reg
+                      and x["metric"] != "band_cell_pressure"]:
+                fmt = "%+.3f" if e["unit"] == "norm" else "%+.1f%%"
+                fb = "%.3f" if e["unit"] == "norm" else "%.1f%%"
+                L.append("    %-8s %-11s mean %9s | bands mean %7s, max %7s (%s) | r %s" % (
+                    reg, e["metric"],
+                    fmt % e["err_of_mean"] if np.isfinite(e["err_of_mean"]) else "-",
+                    fb % e["band_mean_abs"] if np.isfinite(e["band_mean_abs"]) else "-",
+                    fb % e["band_max_abs"] if np.isfinite(e["band_max_abs"]) else "-",
+                    e["worst_band"], rr(e["r"])))
+    L.append("")
     L.append("Flexion range: " + "; ".join("%s %.1f-%.1f deg" % (n, models[n].flex.min(),
                                                                  models[n].flex.max())
                                            for n in names))
