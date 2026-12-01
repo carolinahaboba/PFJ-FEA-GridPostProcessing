@@ -59,7 +59,10 @@ python -m pfjpost compare "<patient folder path>" --reference "<CSV folder>" --a
 `compare_<patient>.txt` / `compare_summary_….csv` with, for every metric, each model's
 difference, RMS difference and correlation r against the reference, and
 `compare_errors_….csv` with each model's errors: error of the 0–90° mean, mean and maximum
-absolute error over the six 15° bands (and the worst band), RMS difference, r.
+absolute error over the six 15° bands (and the worst band), mean and maximum difference over
+0–90° degree by degree (and where the maximum is), RMS difference, r.
+`compare_differences_<patient>.png` shows each model's difference from the reference at every
+degree of flexion, and `compare_rom_….csv` has all curves and differences degree by degree.
 
 **Any folder of extraction CSVs** (e.g. models analysed before PFJ-FEA existed):
 ```

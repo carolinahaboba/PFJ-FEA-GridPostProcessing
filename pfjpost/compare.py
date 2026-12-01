@@ -12,7 +12,12 @@ Outputs (in out_dir):
   compare_cells_<patient>.csv      band x 3x3 cell pressures of both models
   compare_summary_<patient>.csv    per metric: means, mean difference, RMS difference, r
   compare_errors_<patient>.csv     per model and metric: error of the 0-90 mean, mean and max
-                                   absolute error over the 15-deg bands (+ worst band), RMS, r
+                                   absolute error over the 15-deg bands (+ worst band) and over
+                                   0-90 deg degree by degree (+ where the max is), RMS, r
+  compare_rom_<patient>.csv        every curve degree by degree with its difference from the
+                                   reference
+  compare_differences_<patient>.png  difference from the reference at every degree, all
+                                   variables
   compare_<patient>.txt            the same summary as readable text
   + the usual tables / GIFs / window figures of both models (same colour scale)
 """
@@ -31,7 +36,16 @@ BAND_METRICS = [("force", "N"), ("area", "mm2"), ("mean_press", "MPa"), ("p95", 
                 ("max_press", "MPa"), ("cop_pd", "norm"), ("cop_ml", "norm")]
 GRID = np.arange(0.0, 90.01, 1.0)
 COL_A, COL_B = "#8a8a8a", "#d9734b"
-PALETTE = ["#8a8a8a", "#d9734b", "#2b6cb0", "#2f9e44", "#9c36b5", "#e8a33d"]   # ref first
+PALETTE = ["#9a9a9a", "#257de0", "#f47230", "#00b894", "#6a4ce2", "#f2a600"]   # ref first
+NAMED = {"HandMatch": "#257de0", "Auto": "#f47230", "AutoAuto": "#00b894",
+         "AutoPoints": "#00b894"}
+
+
+def colour(names, k):
+    """Reference grey; known model names keep their colour in every figure."""
+    if k == 0:
+        return PALETTE[0]
+    return NAMED.get(names[k], PALETTE[1 + (k - 1) % (len(PALETTE) - 1)])
 
 
 def _on_grid(flex, v):
@@ -166,24 +180,53 @@ def compare_many(models_in, side, patient, out_dir, femur_axes=None, pf_cutoff_m
                     band_max = float(e.max()) if len(e) else np.nan
                     mean_err = st["pct"]
                 worst = br[int(np.argmax(np.where(ok, np.abs(b - a), -1)))][2] if ok.any() else ""
+                ca, cb = curves[reg, key][ref], curves[reg, key][n]
+                okc = np.isfinite(ca) & np.isfinite(cb)
+                if unit == "norm":
+                    dc = np.abs(cb - ca)[okc]
+                else:
+                    ref_mean = np.nanmean(ca)
+                    dc = 100 * np.abs(cb - ca)[okc] / ref_mean if ref_mean else np.array([])
+                rom_mean = float(dc.mean()) if len(dc) else np.nan
+                rom_max = float(dc.max()) if len(dc) else np.nan
+                rom_at = float(GRID[okc][np.argmax(dc)]) if len(dc) else np.nan
                 errs.append(dict(model=n, region=reg, metric=key, unit=unit,
                                  err_of_mean=mean_err, band_mean_abs=band_mean,
                                  band_max_abs=band_max, worst_band=worst, rms=st["rms"],
-                                 r=st["r"]))
+                                 r=st["r"], rom_mean=rom_mean, rom_max=rom_max,
+                                 rom_at=rom_at))
             cs = cell_stats[n, reg]
             errs.append(dict(model=n, region=reg, metric="band_cell_pressure", unit="MPa",
                              err_of_mean=cs["pct"], band_mean_abs=np.nan, band_max_abs=np.nan,
-                             worst_band="", rms=cs["rms"], r=cs["r"]))
+                             worst_band="", rms=cs["rms"], r=cs["r"], rom_mean=np.nan,
+                             rom_max=np.nan, rom_at=np.nan))
     with open(os.path.join(out_dir, "compare_errors_%s.csv" % patient), "w") as f:
         f.write("patient,model,region,metric,error_unit,error_of_0_90_mean,"
-                "mean_abs_error_over_bands,max_abs_error_over_bands,worst_band,rms_diff,"
+                "mean_abs_error_over_bands,max_abs_error_over_bands,worst_band,"
+                "mean_abs_error_over_rom,max_abs_error_over_rom,max_rom_error_at_deg,rms_diff,"
                 "pearson_r\n")
         for e in errs:
-            f.write("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n" % (
+            f.write("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n" % (
                 patient, e["model"], e["region"], e["metric"],
                 "norm (absolute)" if e["unit"] == "norm" else "%",
                 _g(e["err_of_mean"]), _g(e["band_mean_abs"]), _g(e["band_max_abs"]),
-                e["worst_band"], _g(e["rms"]), _g(e["r"])))
+                e["worst_band"], _g(e["rom_mean"]), _g(e["rom_max"]), _g(e["rom_at"]),
+                _g(e["rms"]), _g(e["r"])))
+    # all curves, degree by degree, with the difference from the reference
+    with open(os.path.join(out_dir, "compare_rom_%s.csv" % patient), "w") as f:
+        f.write("patient,region,metric,unit,flex_deg,model,value,%s_value,difference,"
+                "difference_pct_of_%s_mean\n" % (ref, ref))
+        for reg in ("patella", "femur"):
+            for key, title, unit in METRICS:
+                ca = curves[reg, key][ref]
+                rm = np.nanmean(ca)
+                for n in names[1:]:
+                    cb = curves[reg, key][n]
+                    for d, va, vb in zip(GRID, ca, cb):
+                        diff = vb - va
+                        pct = 100 * diff / rm if unit != "norm" and rm else np.nan
+                        f.write("%s,%s,%s,%s,%g,%s,%s,%s,%s,%s\n" % (
+                            patient, reg, key, unit, d, n, _g(vb), _g(va), _g(diff), _g(pct)))
 
     pct = lambda v: "" if not np.isfinite(v) else "%+.1f%%" % v
     rr = lambda v: "" if not np.isfinite(v) else "%.3f" % v
@@ -210,7 +253,8 @@ def compare_many(models_in, side, patient, out_dir, femur_axes=None, pf_cutoff_m
         L.append("")
     L.append("ERRORS vs %s  (magnitudes in %%, CoP positions as absolute difference 0-1)" % ref)
     L.append("  error of mean = difference of the 0-90 deg mean; bands = mean / max absolute "
-             "error over the six 15-deg bands")
+             "error over the six 15-deg bands; 0-90 deg = mean / max absolute difference at every "
+             "degree (magnitudes in % of the reference's 0-90 mean)")
     for n in names[1:]:
         L.append("  %s" % n)
         for reg in ("patella", "femur"):
@@ -218,12 +262,16 @@ def compare_many(models_in, side, patient, out_dir, femur_axes=None, pf_cutoff_m
                       and x["metric"] != "band_cell_pressure"]:
                 fmt = "%+.3f" if e["unit"] == "norm" else "%+.1f%%"
                 fb = "%.3f" if e["unit"] == "norm" else "%.1f%%"
-                L.append("    %-8s %-11s mean %9s | bands mean %7s, max %7s (%s) | r %s" % (
+                L.append("    %-8s %-11s mean %9s | bands mean %7s, max %7s (%s) | 0-90 deg "
+                         "mean %7s, max %7s (at %s deg) | r %s" % (
                     reg, e["metric"],
                     fmt % e["err_of_mean"] if np.isfinite(e["err_of_mean"]) else "-",
                     fb % e["band_mean_abs"] if np.isfinite(e["band_mean_abs"]) else "-",
                     fb % e["band_max_abs"] if np.isfinite(e["band_max_abs"]) else "-",
-                    e["worst_band"], rr(e["r"])))
+                    e["worst_band"],
+                    fb % e["rom_mean"] if np.isfinite(e["rom_mean"]) else "-",
+                    fb % e["rom_max"] if np.isfinite(e["rom_max"]) else "-",
+                    "%.0f" % e["rom_at"] if np.isfinite(e["rom_at"]) else "-", rr(e["r"])))
     L.append("")
     L.append("Flexion range: " + "; ".join("%s %.1f-%.1f deg" % (n, models[n].flex.min(),
                                                                  models[n].flex.max())
@@ -241,6 +289,8 @@ def compare_many(models_in, side, patient, out_dir, femur_axes=None, pf_cutoff_m
         _plot_curves(curves, patient, names, side,
                      os.path.join(out_dir, "compare_curves_%s.png" % patient))
         _plot_bands(models, patient, names, os.path.join(out_dir, "compare_bands_%s.png" % patient))
+        _plot_differences(curves, errs, patient, names,
+                          os.path.join(out_dir, "compare_differences_%s.png" % patient))
     print("  comparison -> %s" % out_dir)
     return summary
 
@@ -254,7 +304,7 @@ def _plot_curves(curves, patient, names, side, path):
         for i, (key, title, unit) in enumerate(METRICS):
             ax = axs[i, j]
             for k, n in enumerate(names):
-                ax.plot(GRID, curves[reg, key][n], color=PALETTE[k % len(PALETTE)],
+                ax.plot(GRID, curves[reg, key][n], color=colour(names, k),
                         lw=2.2 if k == 0 else 1.3, label=n, zorder=1 if k == 0 else 2)
             ax.set_title("%s - %s" % (reg.capitalize(), title), fontsize=8.5, loc="left")
             ax.set_ylabel(unit, fontsize=8)
@@ -290,7 +340,7 @@ def _plot_bands(models, patient, names, path):
             ax = axs[i, j]
             for m, n in enumerate(names):
                 ax.bar(x - 0.4 + w * (m + 0.5), [b[k] for b in models[n].bands[reg]], w,
-                       color=PALETTE[m % len(PALETTE)], label=n)
+                       color=colour(names, m), label=n)
             ax.set_xticks(x)
             ax.set_xticklabels(labels, fontsize=7.5)
             ax.tick_params(axis="y", labelsize=7.5)
@@ -301,3 +351,58 @@ def _plot_bands(models, patient, names, path):
     fig.tight_layout(rect=(0, 0, 1, 0.96))
     fig.savefig(path, dpi=150)
     plt.close(fig)
+
+
+def _plot_differences(curves, errs, patient, names, path):
+    """Difference from the reference at every degree of flexion, all variables."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    ref = names[0]
+    fig, axs = plt.subplots(2, len(METRICS), figsize=(3.3 * len(METRICS), 8.6), sharex=True)
+    for i, reg in enumerate(("patella", "femur")):
+        for j, (key, title, unit) in enumerate(METRICS):
+            ax = axs[i, j]
+            ca = curves[reg, key][ref]
+            rm = np.nanmean(ca)
+            for x in range(15, 90, 15):
+                ax.axvline(x, color="#e6e6e6", lw=0.8, zorder=0)
+            ax.axhline(0, color="#888888", lw=1, zorder=1)
+            notes = []
+            for k, n in enumerate(names[1:], start=1):
+                d = curves[reg, key][n] - ca
+                if unit != "norm":
+                    d = 100 * d / rm if rm else d * np.nan
+                ax.plot(GRID, d, color=colour(names, k), lw=1.6, zorder=2)
+                e = next(x for x in errs if x["model"] == n and x["region"] == reg
+                         and x["metric"] == key)
+                f = "%.3f" if unit == "norm" else "%.1f%%"
+                if np.isfinite(e["rom_mean"]):
+                    notes.append("%s: mean %s, max %s at %.0f°" % (
+                        n, f % e["rom_mean"], f % e["rom_max"], e["rom_at"]))
+            ax.set_xlim(0, 90)
+            ax.set_xticks(range(0, 91, 15))
+            ax.tick_params(labelsize=7.5)
+            ax.grid(axis="y", color="#eeeeee", zorder=0)
+            for sp in ("top", "right"):
+                ax.spines[sp].set_visible(False)
+            short = title.split(" (")[0]
+            ax.set_title("%s – %s" % (reg.capitalize(), short), fontsize=9.5, loc="left")
+            ax.set_ylabel("difference (0–1)" if unit == "norm" else "%% of %s mean" % ref,
+                          fontsize=8)
+            ax.text(0.5, -0.13 if i == 0 else -0.24, "\n".join(notes), transform=ax.transAxes,
+                    ha="center", va="top", fontsize=7, linespacing=1.35)
+    for ax in axs[-1]:
+        ax.set_xlabel("Flexion (deg)", fontsize=8)
+    handles = [plt.Line2D([], [], color=colour(names, k), lw=2) for k in range(1, len(names))]
+    fig.legend(handles, names[1:], loc="upper center", ncol=len(names) - 1, frameon=False,
+               bbox_to_anchor=(0.5, 0.955), fontsize=10)
+    fig.suptitle("%s: difference from the %s model at every degree of flexion" % (patient, ref),
+                 fontsize=12.5, y=0.995)
+    fig.text(0.5, 0.005, "Force, area, pressures: difference in %% of the %s model's 0–90° mean. "
+             "CoP: difference on the 0–1 grid scale. Mean / max = absolute difference over "
+             "0–90°." % ref, ha="center", fontsize=8.5, color="#666666")
+    fig.tight_layout(rect=(0, 0.05, 1, 0.92), h_pad=6.5)
+    fig.savefig(path, dpi=170)
+    plt.close(fig)
+
