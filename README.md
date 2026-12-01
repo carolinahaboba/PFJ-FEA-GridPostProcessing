@@ -64,6 +64,10 @@ difference, RMS difference and correlation r against the reference.
 python -m pfjpost report "NoTTO=<CSV folder>" "TTO=<CSV folder>" --side R --patient P01
 ```
 
+## Validation against models built by hand
+
+See [docs/VALIDATION_HANDBUILT.md](docs/VALIDATION_HANDBUILT.md).
+
 ## Definitions
 
 See [docs/RESULTS_DEFINITIONS.md](docs/RESULTS_DEFINITIONS.md): contact metrics, 15° bands,
