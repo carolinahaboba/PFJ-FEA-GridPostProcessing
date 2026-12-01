@@ -6,6 +6,9 @@
            one or more PFJ-FEA models vs a reference model (e.g. built by hand)
   report   "NoTTO=<CSV folder>" ["TTO=<CSV folder>"] --side L|R
            tables + figures from any folders of extraction CSVs
+  matchmanual  "<patient folder path>" --manual "<hand-built Job-####.inp>"
+           validation: writes the PFJ-FEA variant HandMatch = the hand-built model's choices
+           (needs PFJ-FEA next to this repository, see docs/VALIDATION_HANDBUILT.md)
 
 Options
   --variants NoTTO,TTO      which PFJ-FEA variants (default: NoTTO)
@@ -104,10 +107,26 @@ def cmd_report(a):
                     patella_flip={"auto": "auto", "yes": True, "no": False}[a.patella_flip])
 
 
+def cmd_matchmanual(a):
+    from . import match_manual
+    from .pfj_link import pfj
+    if not a.manual or not a.manual.lower().endswith(".inp"):
+        raise SystemExit('matchmanual needs --manual "<hand-built Job-####.inp>"')
+    cfg = pfj("config").load_case(a.target[0])
+    var, rep, _ = match_manual.match(cfg, a.manual)
+    print("Hand-built job %s compared with patient %s:" % (a.manual, cfg["id"]))
+    for line in rep:
+        print("  " + line)
+    name = a.variant_name or "HandMatch"
+    path = match_manual.write_variant(cfg["case_dir"], name, var)
+    print("\nVariant %s written in %s" % (name, path))
+    print('Next, in PFJ-FEA:  python -m pfj all "%s" --variants %s' % (a.target[0], name))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m pfjpost", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["figures", "compare", "report"])
+    ap.add_argument("command", choices=["figures", "compare", "report", "matchmanual"])
     ap.add_argument("target", nargs="+",
                     help='"<patient folder path>" (figures, compare) or [NAME=]<CSV folder> (report)')
     ap.add_argument("--variants", help="PFJ-FEA variants, comma separated (default NoTTO)")
@@ -125,8 +144,11 @@ def main(argv=None):
     ap.add_argument("--patella-flip", choices=["auto", "yes", "no"], default="auto",
                     help="report: CSVs from old configurations may have mirrored patella columns")
     ap.add_argument("--no-figures", action="store_true", help="only the tables")
+    ap.add_argument("--manual", help="matchmanual: the hand-built Job-####.inp")
+    ap.add_argument("--variant-name", help="matchmanual: variant name (default HandMatch)")
     a = ap.parse_args(argv)
-    {"figures": cmd_figures, "compare": cmd_compare, "report": cmd_report}[a.command](a)
+    {"figures": cmd_figures, "compare": cmd_compare, "report": cmd_report,
+     "matchmanual": cmd_matchmanual}[a.command](a)
 
 
 if __name__ == "__main__":

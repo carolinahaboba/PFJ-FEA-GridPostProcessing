@@ -2,11 +2,15 @@
 
 To check PFJ-FEA against a model of the same patient assembled by hand in Abaqus/CAE.
 
-**1. In PFJ-FEA:** rebuild the patient with the hand-built model's choices, and extract the
-hand-built model's results:
+Needs PFJ-FEA cloned next to this repository (e.g. `C:\AbaqusTemp\PFJ-FEA` and
+`C:\AbaqusTemp\PFJ-FEA-RushPostProcessing`).
+
+**1. Rebuild the patient with the hand-built model's choices, and extract the hand-built
+model's results:**
 ```
+cd C:\AbaqusTemp\PFJ-FEA-RushPostProcessing
+python -m pfjpost matchmanual "<patient folder path>" --manual "<hand-built Job-####.inp>"
 cd C:\AbaqusTemp\PFJ-FEA
-python -m pfj matchmanual "<patient folder path>" --manual "<hand-built Job-####.inp>"
 python -m pfj all "<patient folder path>" --variants HandMatch
 python -m pfj post "<patient folder path>" --odb "<hand-built Job-####.odb>"
 ```
@@ -18,7 +22,7 @@ python -m pfj post "<patient folder path>" --odb "<hand-built Job-####.odb>"
 * `post --odb` extracts the hand-built model into
   `<patient folder>\pfj_out\extracted\<odb name>\OUT\` (the `.odb` is only read).
 
-**2. In PFJ-FEA-RushPostProcessing:** compare the models, with the hand-built one as the
+**2. Compare the models**, with the hand-built one as the
 reference:
 ```
 cd C:\AbaqusTemp\PFJ-FEA-RushPostProcessing
@@ -33,3 +37,9 @@ and correlation r against the hand-built model.
 
 A model from another patient folder (e.g. a copy built with other landmark points) is added
 with `--add "Name=<other patient folder path>"`.
+
+**Check of the build itself** (tendon/VI nodes, reference points, masses, femur axes against
+the hand-built job):
+```
+python validation/validate_build.py "<patient folder path>" "<hand-built Job-####.inp>"
+```
