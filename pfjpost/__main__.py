@@ -123,13 +123,25 @@ def cmd_matchmanual(a):
     print('Next, in PFJ-FEA:  python -m pfj all "%s" --variants %s' % (a.target[0], name))
 
 
+def _fix_variants(a, pos_name):
+    """--variants takes one or more words: "NoTTO,HandMatch", "NoTTO, HandMatch" and
+    "NoTTO HandMatch" all work. Words that look like paths go back to the positional list."""
+    if not a.variants:
+        return
+    names, paths = [], []
+    for w in a.variants:
+        (paths if ("\\" in w or "/" in w or ":" in w) else names).append(w)
+    getattr(a, pos_name).extend(paths)
+    a.variants = ",".join(x.strip() for w in names for x in w.split(",") if x.strip()) or None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m pfjpost", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["figures", "compare", "report", "matchmanual"])
-    ap.add_argument("target", nargs="+",
+    ap.add_argument("target", nargs="*",
                     help='"<patient folder path>" (figures, compare) or [NAME=]<CSV folder> (report)')
-    ap.add_argument("--variants", help="PFJ-FEA variants, comma separated (default NoTTO)")
+    ap.add_argument("--variants", nargs="+", help="e.g. NoTTO,TTO (spaces after the commas are fine)")
     ap.add_argument("--patient", help="patient label (default P-<id>)")
     ap.add_argument("--group", help="group label on the figures")
     ap.add_argument("--out", help="output folder")
@@ -147,6 +159,9 @@ def main(argv=None):
     ap.add_argument("--manual", help="matchmanual: the hand-built Job-####.inp")
     ap.add_argument("--variant-name", help="matchmanual: variant name (default HandMatch)")
     a = ap.parse_args(argv)
+    _fix_variants(a, "target")
+    if not getattr(a, "target"):
+        ap.error("give the patient folder path (in quotes)")
     {"figures": cmd_figures, "compare": cmd_compare, "report": cmd_report,
      "matchmanual": cmd_matchmanual}[a.command](a)
 
