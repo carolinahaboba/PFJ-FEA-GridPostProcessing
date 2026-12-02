@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "PFJ-FEA-GridPostProcessing: grid-based post-processing of patient-specific patellofemoral finite element models"
+type: software
+license: MIT
+authors:
+  - family-names: Haboba
+    given-names: Carolina
+version: 0.1.0
+date-released: 2026-12-02
+repository-code: "https://github.com/carolinahaboba/PFJ-FEA-GridPostProcessing"
+keywords:
+  - patellofemoral joint
+  - finite element analysis
+  - contact mechanics
+  - post-processing
+  - knee biomechanics
+abstract: >-
+  Post-processing of the contact results of patient-specific patellofemoral finite element
+  models built with PFJ-FEA: 3 x 3 patella and trochlea contact grids, tables per frame, cell
+  and 15-degree flexion band, GIFs, 15-degree window figures and quantitative comparisons
+  between models of the same knee.

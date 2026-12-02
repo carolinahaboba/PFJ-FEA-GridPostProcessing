@@ -1,0 +1,40 @@
+name: checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            python: "3.8"
+          - os: ubuntu-latest
+            python: "3.12"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: PFJ-FEA-GridPostProcessing
+      - uses: actions/checkout@v4
+        with:
+          repository: carolinahaboba/Patellofemoral-Joint-FEA
+          path: PFJ-FEA
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r PFJ-FEA-GridPostProcessing/requirements.txt pyflakes
+      - name: Static checks (no patient data, no Abaqus)
+        working-directory: PFJ-FEA-GridPostProcessing
+        run: |
+          python -m pyflakes pfjpost validation
+          python -m pfjpost --help
+      - name: PFJ-FEA is found next to this repository
+        working-directory: PFJ-FEA-GridPostProcessing
+        run: python -c "from pfjpost.pfj_link import pfj; pfj('config'); pfj('pipeline'); print('PFJ-FEA found')"

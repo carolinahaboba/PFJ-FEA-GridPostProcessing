@@ -203,7 +203,6 @@ class Model:
         out["cell_area"] = np.zeros((n, 3, 3))
         out["grid_force_frac"] = np.full(n, np.nan)
         out["outside_area"] = np.zeros(n)
-        fidx = {f: i for i, f in enumerate(self.frames)}
         order = np.argsort(raw["frame"], kind="stable")
         fr_sorted = raw["frame"][order]
         bounds = np.searchsorted(fr_sorted, self.frames, side="left"), \
