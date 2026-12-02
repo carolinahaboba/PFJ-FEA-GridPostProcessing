@@ -2,13 +2,15 @@
 
 To check PFJ-FEA against a model of the same patient assembled by hand in Abaqus/CAE.
 
-Needs PFJ-FEA cloned next to this repository (e.g. `C:\AbaqusTemp\PFJ-FEA` and
-`C:\AbaqusTemp\PFJ-FEA-RushPostProcessing`).
+Needs [PFJ-FEA](https://github.com/carolinahaboba/Patellofemoral-Joint-FEA) cloned next to this
+repository, in a folder named `PFJ-FEA` or `Patellofemoral-Joint-FEA` (e.g.
+`C:\AbaqusTemp\PFJ-FEA` and `C:\AbaqusTemp\PFJ-FEA-GridPostProcessing`), or its folder given
+in the environment variable `PFJ_FEA`.
 
 **1. Rebuild the patient with the hand-built model's choices, and extract the hand-built
 model's results:**
 ```
-cd C:\AbaqusTemp\PFJ-FEA-RushPostProcessing
+cd C:\AbaqusTemp\PFJ-FEA-GridPostProcessing
 python -m pfjpost matchmanual "<patient folder path>" --manual "<hand-built Job-####.inp>"
 cd C:\AbaqusTemp\PFJ-FEA
 python -m pfj all "<patient folder path>" --variants HandMatch
@@ -25,7 +27,7 @@ python -m pfj post "<patient folder path>" --odb "<hand-built Job-####.odb>"
 **2. Compare the models**, with the hand-built one as the
 reference:
 ```
-cd C:\AbaqusTemp\PFJ-FEA-RushPostProcessing
+cd C:\AbaqusTemp\PFJ-FEA-GridPostProcessing
 python -m pfjpost compare "<patient folder path>" --reference "<patient folder path>\pfj_out\extracted\<odb name>\OUT" --variants NoTTO,HandMatch
 ```
 → `<patient folder>\pfj_out\compare\Auto_HandMatch\`: curves and 15° band bars of all models,
