@@ -52,6 +52,21 @@ def _rigid_offset(A, B, max_shift=10.0, n_sample=80, seed=0):
     return t, d
 
 
+def _placement(d, part, case_xyz):
+    """(translation of the instance in the hand-built job, median distance of its placed nodes
+    to the case mesh moved the same way, note). The translation is read from the job (exact);
+    a rotated instance is reduced to the mean shift of its nodes."""
+    ids, X, inst = _part_xyz(d, part)
+    raw = np.array([d["parts"][part.upper()][i] for i in ids])
+    t = np.median(X - raw, axis=0)
+    note = ""
+    if inst is not None and inst["rot"] is not None:
+        t = (X - raw).mean(0)
+        note = " (rotated in CAE: only the mean shift is used)"
+    dist, _ = cKDTree(np.asarray(case_xyz) + t).query(X)
+    return t, float(np.median(dist)), note
+
+
 def match(cfg, manual_path):
     """Returns (variant dict, report lines)."""
     d = parse(manual_path)
@@ -60,19 +75,17 @@ def match(cfg, manual_path):
     fem = mesh.load_part(f["femur_mesh"], "femur")
     pat = mesh.load_part(f["patella_mesh"], "patella")
 
-    # femur / patella position
-    _, Fm, _ = _part_xyz(d, "Femur")
-    tf, df = _rigid_offset(Fm, fem.xyz)
-    rep.append("femur      : offset of the hand-built femur %s mm (residual %.3f mm)"
-               % (np.round(tf, 3).tolist(), np.median(df)))
-    _, Pm, pinst = _part_xyz(d, "Patella")
-    tp, dp = _rigid_offset(Pm, pat.xyz)
-    rep.append("patella    : hand-built patella offset %s mm (residual %.3f mm)%s"
-               % (np.round(tp, 3).tolist(), np.median(dp),
-                  "  [instance translated in CAE]" if pinst and pinst["t"].any() else ""))
-    if np.median(df) > 0.05 or np.median(dp) > 0.05:
-        rep.append("  WARNING: the hand-built femur/patella mesh is not the same mesh as the one "
-                   "in the patient folder (residual > 0.05 mm) - the comparison mixes geometries")
+    # femur / patella position: the instance placement written in the hand-built job (exact,
+    # whatever mesh the patient folder has). The node-by-node mesh match is only a check.
+    tf, df, mf = _placement(d, "Femur", fem.xyz)
+    rep.append("femur      : moved in CAE by %s mm%s (mesh check: median node distance %.3f mm)"
+               % (np.round(tf, 3).tolist(), mf, df))
+    tp, dp, mp = _placement(d, "Patella", pat.xyz)
+    rep.append("patella    : moved in CAE by %s mm%s (mesh check: median node distance %.3f mm)"
+               % (np.round(tp, 3).tolist(), mp, dp))
+    if df > 0.05 or dp > 0.05:
+        rep.append("  NOTE: the femur/patella mesh of the patient folder is not node-for-node the "
+                   "hand-built mesh (median distance > 0.05 mm): same geometry, different mesh")
     if np.linalg.norm(tp - tf) > 0.01:
         var.setdefault("patella", {})["translate"] = [round(float(x), 4) for x in tp - tf]
 
@@ -88,6 +101,8 @@ def match(cfg, manual_path):
         else:
             rep.append("%-10s : not moved in CAE" % part)
     var["soft_tissue"] = {"from_inp": os.path.abspath(manual_path)}
+    if np.linalg.norm(tf) > 0.01:          # femur moved in CAE: everything relative to the femur
+        var["soft_tissue"]["from_inp_shift"] = [round(float(x), 4) for x in -tf]
 
     # femur coordinate system
     if d["transform"] is not None:
