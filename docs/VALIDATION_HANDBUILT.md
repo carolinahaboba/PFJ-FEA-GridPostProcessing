@@ -71,8 +71,11 @@ the folders `A`, `B`, `C`, `D`:
   ...
 ```
 * Only one `.odb` in each `A` folder. If A has no `.inp`, it is written from the `.cae`.
-* The knee side comes from the VM/VL points (asked only if they cannot tell) and is saved in
-  A, B, C and D.
+* The knee side comes from a `.txt` file in the cohort folder that lists the patients with
+  `(L)` / `(R)` (e.g. `validation.txt`), else from the STL names (`..._FEMB_L.stl`), else
+  from the VM/VL points. If these disagree, or none tells, `prepare` asks at the start. It is
+  saved in A, B, C and D.
+* STL names: `_FEM-B`, `_FEMB`, `_FEM_B`, with or without `_L` / `_R`, mixed styles allowed.
 * The meshes are made once with Sculpt in C and copied to B and D, so B, C and D share one
   mesh. With the same STLs and settings it is the hand-built model's mesh; `prepare` checks
   this and warns if not.
@@ -97,8 +100,9 @@ python -m pfjpost.cohort all     "<cohort folder>" --cpus 18
     fails is logged and the run goes on. After a fix (see PFJ-FEA TROUBLESHOOTING),
     `run --retry-failed` runs it again.
   * `extract` writes the CSVs of B, C, D and of the hand-built `.odb` in A.
-  * `compare` compares B, C and D with A for each patient (in `<patient>\compare_ABCD\`,
-    with the femur axes of B = those of A) and makes the cohort tables and figures.
+  * `compare` compares, for each patient: B, C, D against A (`<patient>\compare_ABCD\vs_A\`);
+    C, D against B (`vs_B\`); D against C (`vs_C\`). All with the same femur axes (those of
+    B = those of A). Then it makes the cohort tables and figures.
 
 Every step skips what is already done, so it can simply be started again after a crash, a
 fix or a new patient. `--patients 138904641170 0387950be170` limits a step to some patients.
@@ -109,11 +113,11 @@ line, `# reason` allowed).
 
 | File | Content |
 |---|---|
-| `cohort_summary.txt` | readable: median [min, max] across patients of the error of B, C and D, for the main metrics |
-| `cohort_summary.csv` | every model x region x metric: median, quartiles, min, max and worst patient of the error of the 0–90° mean, of the mean and maximum error over 0–90°, of the band error, and of r |
-| `cohort_errors_all.csv` | all per-patient error rows together |
-| `cohort_errors.png` | error of the 0–90° mean of B, C and D, one dot per patient (box = quartiles) |
-| `cohort_bland_altman.png` | Bland–Altman plots (bias, ±1.96 SD) of patella area, mean pressure and force |
+| `cohort_summary.txt` | readable: median [min, max] across patients for every comparison (B, C, D vs A; C, D vs B; D vs C) and the main metrics |
+| `cohort_summary.csv` | every comparison x region x metric: median, quartiles, min, max and worst patient of the error of the 0–90° mean, of the mean and maximum error over 0–90°, of the band error, and of r |
+| `cohort_errors_all.csv` | all per-patient error rows together (column `pair`, e.g. `D vs C`) |
+| `cohort_errors_vs_A.png`, `cohort_errors_between_auto.png` | error of the 0–90° mean per comparison, one dot per patient (box = quartiles) |
+| `cohort_bland_altman_vs_A.png`, `cohort_bland_altman_between_auto.png` | Bland–Altman plots (bias, ±1.96 SD) of patella area, mean pressure and force |
 | `qc_overview.html` | QC images of B, C and D (from `prepare`) |
 | `cohort_log.csv` | every action with date, result and notes |
 | `patient_key.csv` | the anonymous labels P01, P02 … used in tables and figures, and the patient folders they stand for. **Keep it private.** |

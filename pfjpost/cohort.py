@@ -12,7 +12,8 @@
 
 Folders: <cohort folder>\\<patient>\\A, B, C, D. Each of A, B, C, D holds the 5 STLs (and the
 point folders, not needed in D); A also holds the hand-built job: one .odb and its .inp
-and/or the .cae.
+and/or the .cae. Knee sides: from a .txt file in the cohort folder that lists the patients
+with (L) / (R), from the STL names (..._FEMB_L.stl) or from the VM/VL points.
 
 Steps (each one skips what is already done, so it can be repeated after a crash or a fix):
   status    table: patients x steps (done / not yet / failed)
@@ -21,7 +22,8 @@ Steps (each one skips what is already done, so it can be repeated after a crash 
             the QC overview page -> look at it before `run`
   run       runs B, C and D where not finished (unattended, one after the other)
   extract   CSVs of B, C, D and of the hand-built .odb of A
-  compare   per-patient comparison + cohort tables and figures (cohort_out\\)
+  compare   per patient: B, C, D vs A; C, D vs B; D vs C (in <patient>\\compare_ABCD\\vs_A,
+            vs_B, vs_C) + cohort tables and figures (cohort_out\\)
   summary   only the cohort tables and figures
   all       run + extract + compare
 
@@ -43,15 +45,19 @@ from .pfj_link import pfj, pfj_root
 BUILT = ["B", "C", "D"]                                  # models made with PFJ-FEA
 NICE = {"A": "A: hand-built", "B": "B: auto + hand edits of A", "C": "C: auto, MRI points",
         "D": "D: auto, no MRI points"}
-COLOR = {"B": "#257de0", "C": "#f47230", "D": "#00b894"}
 OUT = "cohort_out"
 CMP = "compare_ABCD"
 
 
 # --------------------------------------------------------------------------- patients
 def _has_stl(folder):
-    return bool(glob.glob(os.path.join(folder, "*FEM-B.stl")) +
-                glob.glob(os.path.join(folder, "*FEM-B.STL")))
+    """Folder with a femur bone STL (123_FEM-B.stl, 123_FEMB_L.stl, ...)."""
+    if not os.path.isdir(folder):
+        return False
+    try:
+        return pfj("config").find_stl(folder, "femur_bone_stl", required=False) is not None
+    except FileNotFoundError:                    # several candidates: reported by `status`
+        return True
 
 
 def patients(root, only=None, with_excluded=False, quiet=False):
@@ -171,7 +177,7 @@ def state(case):
         s["run " + m] = _sta_state(vc["out_dir"], vc["job"])
         s["csv " + m] = "done" if _has_csvs(os.path.join(vc["out_dir"], "OUT")) else "missing"
     s["csv A"] = "done" if hb["odb"] and _has_csvs(_hb_out(case, hb)) else "missing"
-    s["compare"] = "done" if glob.glob(os.path.join(case, CMP, "compare_errors_*.csv")) \
+    s["compare"] = "done" if glob.glob(os.path.join(case, CMP, "vs_A", "compare_errors_*.csv")) \
         else "missing"
     return s
 
@@ -228,35 +234,70 @@ def step_status(root, a):
             l.split("#")[0].strip() for l in open(p) if l.split("#")[0].strip()))
 
 
-def _ensure_side(case):
-    """Knee side from pfj_case.yaml or the VM/VL points (of C, else B or A), asked if they
-    cannot tell; saved in A, B, C and D."""
-    side, how = None, ""
+def _sides_file(root):
+    """Knee sides from a text file in the cohort folder (e.g. validation.txt): every line that
+    names a patient folder and (L) / (R) (also L / R / left / right)."""
+    import re
+    names = [os.path.basename(p) for p in patients(root, with_excluded=True, quiet=True)]
+    out = {}
+    for p in glob.glob(os.path.join(root, "*.txt")):
+        if os.path.basename(p).lower() == "cohort_exclude.txt":
+            continue
+        for line in open(p, errors="ignore"):
+            for n in names:
+                if re.search(r"(^|[^A-Za-z0-9])%s([^A-Za-z0-9]|$)" % re.escape(n), line):
+                    rest = line.replace(n, " ")
+                    m = re.search(r"\(\s*([LR])\s*\)|(?<![A-Za-z])([LR])(?![A-Za-z])|"
+                                  r"\b(left|right)\b", rest, re.I)
+                    if m:
+                        out[n] = (m.group(1) or m.group(2) or m.group(3))[0].upper()
+    return out
+
+
+def _ensure_side(case, listed):
+    """Knee side: pfj_case.yaml, else the sides file (validation.txt), else the STL names
+    (_L / _R), else the VM/VL points, else asked. Saved in A, B, C and D; disagreements
+    between the sources are printed."""
+    name = os.path.basename(case)
+    found = {}
     for m in "CBAD":
         if _has_stl(_dir(case, m)):
-            s = str(_cfg(_dir(case, m))["side"]).upper()
+            cfg = _cfg(_dir(case, m))
+            s = str(cfg["side"]).upper()
             if s in ("L", "R"):
-                side, how = s, "from pfj_case.yaml of %s" % m
-                break
-    if side is None:
+                found.setdefault("pfj_case.yaml of %s" % m, s)
+            if cfg.get("stl_side"):
+                found.setdefault("STL names", cfg["stl_side"])
+    if name in listed:
+        found["sides file"] = listed[name]
+    if not found:
         pl = pfj("pipeline")
         for m in "CBA":
             try:
-                side = pl.landmarks.detect_side(pl.read_points(_cfg(_dir(case, m))))
+                s = pl.landmarks.detect_side(pl.read_points(_cfg(_dir(case, m))))
             except Exception:
-                side = None
-            if side in ("L", "R"):
-                how = "from the VM/VL points of %s" % m
+                s = None
+            if s in ("L", "R"):
+                found["VM/VL points of %s" % m] = s
                 break
-    if side not in ("L", "R"):
-        while side not in ("L", "R"):
-            side = input("Patient %s: LEFT or RIGHT knee? [L/R]: "
-                         % os.path.basename(case)).strip().upper()[:1]
-        how = "typed"
+    pick = [k for k in found if k.startswith("pfj_case")] + \
+        [k for k in ("sides file", "STL names") if k in found] + \
+        [k for k in found if k.startswith("VM/VL")]
+    side = found[pick[0]] if pick else None
+    how = pick[0] if pick else "typed"
+    if side and not how.startswith("pfj_case") and len(set(found.values())) > 1:
+        print("  %s: the sources disagree on the knee side: %s" % (
+            name, ", ".join("%s says %s" % kv for kv in found.items())))
+        side, how = None, "typed (sources disagreed)"
+    while side not in ("L", "R"):
+        side = input("Patient %s: LEFT or RIGHT knee? [L/R]: " % name).strip().upper()[:1]
     for m in "ABCD":
         if _has_stl(_dir(case, m)) and str(_cfg(_dir(case, m))["side"]).upper() != side:
             pfj("config").save_side(_dir(case, m), side)
-    print("  %s: knee side %s (%s)" % (os.path.basename(case), side, how))
+    clash = {k: v for k, v in found.items() if v != side}
+    print("  %s: knee side %s (from %s)%s" % (name, side, how, (
+        "   note: %s say %s" % (", ".join(clash), "/".join(sorted(set(clash.values())))))
+        if clash else ""))
 
 
 def _meshes(case, book):
@@ -312,9 +353,10 @@ def _d_settings(case):
 def step_prepare(root, a):
     book = Book(root)
     cases = patients(root, a.patients)
-    print("Knee sides (asked now if the VM/VL points cannot tell, so nothing waits later):")
+    print("Knee sides (asked now if nothing tells, so nothing waits later):")
+    listed = _sides_file(root)
     for c in cases:
-        _ensure_side(c)
+        _ensure_side(c, listed)
     for c in cases:
         print("\n=== %s ===" % os.path.basename(c))
         missing = [m for m in "ABCD" if not _has_stl(_dir(c, m))]
@@ -444,38 +486,52 @@ def step_extract(root, a):
                 book.add(c, "csv A", ok and _has_csvs(out))
 
 
+PAIRS = [("B", "A"), ("C", "A"), ("D", "A"), ("C", "B"), ("D", "B"), ("D", "C")]
+PAIR_COLOR = {"B vs A": "#257de0", "C vs A": "#f47230", "D vs A": "#00b894",
+              "C vs B": "#6a4ce2", "D vs B": "#f2a600", "D vs C": "#e0457b"}
+PAIR_NICE = {"B vs A": "B vs A\n(pipeline error)", "C vs A": "C vs A\n(no hand edits)",
+             "D vs A": "D vs A\n(no MRI points)", "C vs B": "C vs B\n(hand edits only)",
+             "D vs B": "D vs B", "D vs C": "D vs C\n(MRI vs no MRI)"}
+
+
 def step_compare(root, a):
+    """For each patient: B, C, D against A (compare_ABCD\\vs_A), C, D against B (vs_B) and D
+    against C (vs_C). All with the same femur axes (those of B = those of A)."""
     import json
     from . import compare
     book = Book(root)
     lab = labels(root)
     for c in patients(root, a.patients):
+        csvs, meta = {}, None
         hb = _hb(c)
-        if not hb["odb"] or not _has_csvs(_hb_out(c, hb)):
-            print("  %s: no CSVs of the hand-built model yet" % os.path.basename(c))
-            continue
-        models, meta, axes_of = [("A", _hb_out(c, hb))], None, None
+        if hb["odb"] and _has_csvs(_hb_out(c, hb)):
+            csvs["A"] = _hb_out(c, hb)
         for m in BUILT:
             try:
                 vc = _model(c, m)
             except Exception:
                 continue
             if _has_csvs(os.path.join(vc["out_dir"], "OUT")):
-                models.append((m, os.path.join(vc["out_dir"], "OUT")))
+                csvs[m] = os.path.join(vc["out_dir"], "OUT")
                 p = os.path.join(vc["out_dir"], "pfj_meta.json")
                 if meta is None and os.path.exists(p):     # B first: the femur axes of A
-                    meta, axes_of = json.load(open(p)), m
-        if len(models) < 2 or meta is None:
+                    meta = json.load(open(p))
+        if meta is None:
             print("  %s: nothing to compare yet" % os.path.basename(c))
             continue
-        try:
-            compare.compare_many(models, meta["side"], lab[os.path.basename(c)],
-                                 os.path.join(c, CMP), femur_axes=meta["femur_axes"],
-                                 make_figures=not a.no_figures)
-            book.add(c, "compare", True, "models %s; femur axes of %s"
-                     % (",".join(n for n, _ in models), axes_of))
-        except Exception as e:
-            book.add(c, "compare", False, str(e))
+        for ref in ("A", "B", "C"):
+            others = [m for m, r in PAIRS if r == ref and m in csvs]
+            if ref not in csvs or not others:
+                continue
+            try:
+                compare.compare_many([(ref, csvs[ref])] + [(m, csvs[m]) for m in others],
+                                     meta["side"], lab[os.path.basename(c)],
+                                     os.path.join(c, CMP, "vs_" + ref),
+                                     femur_axes=meta["femur_axes"],
+                                     make_figures=not a.no_figures)
+                book.add(c, "compare vs " + ref, True, ",".join(others))
+            except Exception as e:
+                book.add(c, "compare vs " + ref, False, str(e))
     summary(root)
 
 
@@ -493,6 +549,10 @@ def _f(x):
         return None
 
 
+MAIN = [("patella", "force"), ("patella", "area"), ("patella", "mean_press"),
+        ("patella", "max_press"), ("femur", "area"), ("femur", "mean_press")]
+
+
 def summary(root):
     import numpy as np
     out = os.path.join(root, OUT)
@@ -500,15 +560,21 @@ def summary(root):
     errs, summ = [], []
     lab = labels(root)
     for c in patients(root, quiet=True):
-        d, l = os.path.join(c, CMP), lab[os.path.basename(c)]
-        for name, dest in (("compare_errors_%s.csv", errs), ("compare_summary_%s.csv", summ)):
-            if os.path.exists(os.path.join(d, name % l)):
-                dest += _read(os.path.join(d, name % l))
+        l = lab[os.path.basename(c)]
+        for ref in ("A", "B", "C"):
+            d = os.path.join(c, CMP, "vs_" + ref)
+            for name, dest in (("compare_errors_%s.csv", errs), ("compare_summary_%s.csv", summ)):
+                p = os.path.join(d, name % l)
+                if os.path.exists(p):
+                    for r in _read(p):
+                        r["pair"] = "%s vs %s" % (r["model"], ref)
+                        dest.append(r)
     if not errs:
         print("No per-patient comparisons yet (run `compare`).")
         return
+    keys = ["pair"] + [k for k in errs[0] if k != "pair"]
     with open(os.path.join(out, "cohort_errors_all.csv"), "w", newline="") as f:
-        w = csv.DictWriter(f, list(errs[0].keys()), extrasaction="ignore")
+        w = csv.DictWriter(f, keys, extrasaction="ignore")
         w.writeheader()
         w.writerows(errs)
     cols = [("error_of_0_90_mean", "signed"), ("mean_abs_error_over_rom", "abs"),
@@ -516,11 +582,13 @@ def summary(root):
             ("pearson_r", "r")]
     groups = {}
     for e in errs:
-        groups.setdefault((e["model"], e["region"], e["metric"], e["error_unit"]), []).append(e)
+        groups.setdefault((e["pair"], e["region"], e["metric"], e["error_unit"]), []).append(e)
+    order = ["%s vs %s" % p for p in PAIRS]
     with open(os.path.join(out, "cohort_summary.csv"), "w") as f:
-        f.write("model,region,metric,error_unit,n_patients,quantity,median,q1,q3,min,max,"
+        f.write("comparison,region,metric,error_unit,n_patients,quantity,median,q1,q3,min,max,"
                 "worst_patient\n")
-        for (m, reg, met, unit), rows in sorted(groups.items()):
+        for (pr, reg, met, unit), rows in sorted(groups.items(), key=lambda kv: (
+                order.index(kv[0][0]), kv[0][1], kv[0][2])):
             for col, kind in cols:
                 vals = [(_f(r.get(col)), r["patient"]) for r in rows]
                 vals = [(v, p) for v, p in vals if v is not None]
@@ -530,47 +598,60 @@ def summary(root):
                 worst = vals[int(np.argmin(x) if kind == "r" else np.argmax(np.abs(x)))][1]
                 q1, med, q3 = np.percentile(x, [25, 50, 75])
                 f.write("%s,%s,%s,%s,%d,%s,%.4g,%.4g,%.4g,%.4g,%.4g,%s\n" % (
-                    m, reg, met, unit, len(x), col, med, q1, q3, x.min(), x.max(), worst))
-    order = [m for m in BUILT if any(k[0] == m for k in groups)]
-    main = [("patella", "force"), ("patella", "area"), ("patella", "mean_press"),
-            ("patella", "max_press"), ("femur", "area"), ("femur", "mean_press")]
-    L = ["Cohort: models B, C, D against the hand-built model A (%d patients)"
-         % len({e["patient"] for e in errs}),
+                    pr, reg, met, unit, len(x), col, med, q1, q3, x.min(), x.max(), worst))
+    have = [p for p in order if any(k[0] == p for k in groups)]
+    L = ["Cohort comparison (%d patients)" % len({e["patient"] for e in errs}),
          "  " + ";  ".join(NICE[m] for m in "ABCD"),
-         "median [min, max] across patients; errors in % of the value of A", ""]
-    for col, title in (("error_of_0_90_mean", "Error of the 0-90 deg mean (%)"),
-                       ("mean_abs_error_over_rom", "Mean absolute error over 0-90 deg (%)"),
-                       ("pearson_r", "Correlation of the curves with A (r)")):
-        L.append(title)
-        L.append("  %-22s" % "" + "".join("%-30s" % NICE[m] for m in order))
-        for reg, met in main:
-            cells = []
-            for m in order:
-                x = [_f(r.get(col)) for r in groups.get((m, reg, met, "%"), [])]
-                x = np.array([v for v in x if v is not None])
-                cells.append("%-30s" % ("%.2f [%.2f, %.2f]" % (np.median(x), x.min(), x.max())
-                                        if len(x) else "-"))
-            L.append("  %-22s" % ("%s %s" % (reg, met)) + "".join(cells))
-        L.append("")
+         "  X vs Y = difference of model X from model Y, in % of the value of Y",
+         "  median [min, max] across patients", ""]
+    for title, pairs in (("Against the hand-built model A", [p for p in have if p.endswith("A")]),
+                         ("Between the automatic models", [p for p in have if not p.endswith("A")])):
+        if not pairs:
+            continue
+        L += ["=" * 100, title, "=" * 100]
+        for col, ctitle in (("error_of_0_90_mean", "Error of the 0-90 deg mean (%)"),
+                            ("mean_abs_error_over_rom", "Mean absolute error over 0-90 deg (%)"),
+                            ("pearson_r", "Correlation of the curves (r)")):
+            L.append(ctitle)
+            L.append("  %-22s" % "" + "".join("%-28s" % p for p in pairs))
+            for reg, met in MAIN:
+                cells = []
+                for p in pairs:
+                    x = [_f(r.get(col)) for r in groups.get((p, reg, met, "%"), [])]
+                    x = np.array([v for v in x if v is not None])
+                    cells.append("%-28s" % ("%.2f [%.2f, %.2f]" % (np.median(x), x.min(), x.max())
+                                            if len(x) else "-"))
+                L.append("  %-22s" % ("%s %s" % (reg, met)) + "".join(cells))
+            L.append("")
     txt = "\n".join(L)
     open(os.path.join(out, "cohort_summary.txt"), "w").write(txt + "\n")
     print(txt)
-    _fig_errors(errs, order, main, os.path.join(out, "cohort_errors.png"))
+    vs_a = [p for p in have if p.endswith("A")]
+    between = [p for p in have if not p.endswith("A")]
+    for pairs, name, title in ((vs_a, "cohort_errors_vs_A.png",
+                                "Difference from the hand-built model A, one dot per patient"),
+                               (between, "cohort_errors_between_auto.png",
+                                "Differences between the automatic models, one dot per patient")):
+        if pairs:
+            _fig_errors(errs, pairs, os.path.join(out, name), title)
     if summ:
-        _fig_bland_altman(summ, order, os.path.join(out, "cohort_bland_altman.png"))
+        for pairs, name in ((vs_a, "cohort_bland_altman_vs_A.png"),
+                            (between, "cohort_bland_altman_between_auto.png")):
+            if pairs:
+                _fig_bland_altman(summ, pairs, os.path.join(out, name))
     print("Cohort tables and figures in %s" % out)
 
 
-def _fig_errors(errs, order, main, path):
+def _fig_errors(errs, pairs, path, title):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     import numpy as np
     fig, axs = plt.subplots(2, 3, figsize=(13, 7.5))
-    for ax, (reg, met) in zip(axs.ravel(), main):
-        for k, m in enumerate(order):
+    for ax, (reg, met) in zip(axs.ravel(), MAIN):
+        for k, pr in enumerate(pairs):
             v = np.array([x for x in (_f(e["error_of_0_90_mean"]) for e in errs
-                                      if e["model"] == m and e["region"] == reg
+                                      if e["pair"] == pr and e["region"] == reg
                                       and e["metric"] == met) if x is not None])
             if not len(v):
                 continue
@@ -578,39 +659,39 @@ def _fig_errors(errs, order, main, path):
                        medianprops=dict(color="#191919"), boxprops=dict(color="#8c959f"),
                        whiskerprops=dict(color="#8c959f"), capprops=dict(color="#8c959f"))
             jit = (np.arange(len(v)) - (len(v) - 1) / 2) * 0.04
-            ax.scatter(k + jit, v, s=36, color=COLOR[m], edgecolor="white", linewidth=1.5,
+            ax.scatter(k + jit, v, s=36, color=PAIR_COLOR[pr], edgecolor="white", linewidth=1.5,
                        zorder=3)
             ax.annotate("%.1f%%" % np.median(v), (k + 0.3, np.median(v)), fontsize=8.5,
                         color="#57606a", va="center")
         ax.axhline(0, color="#8c959f", lw=1)
-        ax.set_xticks(range(len(order)))
-        ax.set_xticklabels([NICE[m].replace(": ", "\n") for m in order], fontsize=8.5)
+        ax.set_xticks(range(len(pairs)))
+        ax.set_xticklabels([PAIR_NICE[p] for p in pairs], fontsize=8.5)
         ax.set_title("%s %s" % (reg.capitalize(), met.replace("_press", " pressure")), fontsize=11)
-        ax.set_ylabel("error of 0-90° mean vs A (%)", fontsize=8.5)
+        ax.set_ylabel("error of the 0-90° mean (%)", fontsize=8.5)
         ax.grid(axis="y", color="#eaeef2", lw=0.8)
         for s in ("top", "right"):
             ax.spines[s].set_visible(False)
-    fig.suptitle("Difference from the hand-built model A, one dot per patient", fontsize=13)
+    fig.suptitle(title, fontsize=13)
     fig.tight_layout()
     fig.savefig(path, dpi=170)
     plt.close(fig)
 
 
-def _fig_bland_altman(summ, order, path):
-    """Bland-Altman of the 0-90 deg means: (model + A)/2 vs model - A."""
+def _fig_bland_altman(summ, pairs, path):
+    """Bland-Altman of the 0-90 deg means: (X + Y)/2 vs X - Y."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     import numpy as np
-    refcol = [k for k in summ[0] if k.startswith("mean_") and k not in ("mean_model", "mean_diff")][0]
     mets = [("patella", "area", "mm²"), ("patella", "mean_press", "MPa"),
             ("patella", "force", "N")]
-    fig, axs = plt.subplots(len(order), len(mets), figsize=(13, 3.4 * len(order)), squeeze=False)
-    for i, m in enumerate(order):
+    fig, axs = plt.subplots(len(pairs), len(mets), figsize=(13, 3.4 * len(pairs)), squeeze=False)
+    for i, pr in enumerate(pairs):
+        x_name, ref = pr.split(" vs ")
         for j, (reg, met, unit) in enumerate(mets):
             ax = axs[i, j]
-            rows = [r for r in summ if r["model"] == m and r["region"] == reg and r["metric"] == met]
-            a = np.array([_f(r[refcol]) for r in rows], float)
+            rows = [r for r in summ if r["pair"] == pr and r["region"] == reg and r["metric"] == met]
+            a = np.array([_f(r.get("mean_" + ref)) for r in rows], float)
             b = np.array([_f(r["mean_model"]) for r in rows], float)
             ok = np.isfinite(a) & np.isfinite(b)
             if ok.sum() < 2:
@@ -618,17 +699,17 @@ def _fig_bland_altman(summ, order, path):
                 continue
             mean, d = (a[ok] + b[ok]) / 2, b[ok] - a[ok]
             bias, sd = d.mean(), d.std(ddof=1)
-            ax.scatter(mean, d, s=36, color=COLOR[m], edgecolor="white", linewidth=1.5, zorder=3)
+            ax.scatter(mean, d, s=36, color=PAIR_COLOR[pr], edgecolor="white", linewidth=1.5,
+                       zorder=3)
             for y, ls, t in ((bias, "-", "bias %.3g" % bias), (bias + 1.96 * sd, "--", "+1.96 SD"),
                              (bias - 1.96 * sd, "--", "-1.96 SD")):
                 ax.axhline(y, color="#57606a", lw=1, ls=ls)
                 ax.annotate(t, (1.0, y), xycoords=("axes fraction", "data"), fontsize=8,
                             color="#57606a", ha="right", va="bottom")
             ax.axhline(0, color="#d0d7de", lw=0.8)
-            ax.set_title("%s: %s %s" % (NICE[m], reg, met.replace("_press", " pressure")),
-                         fontsize=10)
-            ax.set_xlabel("mean of the model and A (%s)" % unit, fontsize=8.5)
-            ax.set_ylabel("model − A (%s)" % unit, fontsize=8.5)
+            ax.set_title("%s: %s %s" % (pr, reg, met.replace("_press", " pressure")), fontsize=10)
+            ax.set_xlabel("mean of %s and %s (%s)" % (x_name, ref, unit), fontsize=8.5)
+            ax.set_ylabel("%s − %s (%s)" % (x_name, ref, unit), fontsize=8.5)
             for s in ("top", "right"):
                 ax.spines[s].set_visible(False)
     fig.tight_layout()
