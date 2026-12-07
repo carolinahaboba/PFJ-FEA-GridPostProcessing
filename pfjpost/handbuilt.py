@@ -59,7 +59,7 @@ def write_inp_from_cae(abaqus_cmd, cae, job, out_dir):
         subprocess.run(cmd, cwd=out_dir)
     log = os.path.join(out_dir, "cae_to_inp.log")
     if os.path.exists(log):
-        for line in open(log):
+        for line in open(log, encoding="latin-1"):
             if line.startswith("WROTE "):
                 p = os.path.join(out_dir, line.split(" ", 1)[1].strip())
                 if os.path.exists(p):

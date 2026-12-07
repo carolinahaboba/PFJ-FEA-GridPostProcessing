@@ -184,12 +184,23 @@ def state(case):
 
 # --------------------------------------------------------------------------- running tools
 def _py(module, args):
-    """python -m <module> ... (pfj runs in the PFJ-FEA folder)."""
+    """python -m <module> ... (pfj runs in the PFJ-FEA folder). The output is shown as it
+    comes; returns (ok, last error line) so that the cohort log says why a step failed."""
     cwd = pfj_root() if module == "pfj" else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     cmd = [sys.executable, "-m", module] + args
     print(">>", " ".join('"%s"' % c if " " in c else c for c in cmd), flush=True)
-    r = subprocess.run(cmd, cwd=cwd, env=dict(os.environ, PFJ_FEA=pfj_root()))
-    return r.returncode == 0
+    p = subprocess.Popen(cmd, cwd=cwd, env=dict(os.environ, PFJ_FEA=pfj_root()),
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    last = error = ""
+    for raw in p.stdout:
+        line = raw.decode("utf-8", "replace").rstrip()
+        print(line, flush=True)
+        if line.strip() and not line.startswith(" "):
+            last = line.strip()
+            if "Error:" in line or line.startswith("SystemExit"):
+                error = last                          # e.g. FileNotFoundError: Point folder...
+    p.wait()
+    return p.returncode == 0, ("" if p.returncode == 0 else (error or last)[-300:])
 
 
 class Book:
@@ -304,8 +315,8 @@ def _meshes(case, book):
     """Sculpt once (in C) and copy the meshes to B and D: the three models share one mesh."""
     C = _cfg(_dir(case, "C"))
     if not (C["files"]["femur_mesh"] and C["files"]["patella_mesh"]):
-        ok = _py("pfj", ["sculpt", _dir(case, "C")])
-        book.add(case, "sculpt", ok)
+        ok, err = _py("pfj", ["sculpt", _dir(case, "C")])
+        book.add(case, "sculpt", ok, err)
         if not ok:
             return False
         C = _cfg(_dir(case, "C"))
@@ -378,14 +389,19 @@ def step_prepare(root, a):
         elif a.redo or not _b_ready(c):
             _b_from_a(c, hb, book)
         _d_settings(c)
+        for m in ("B", "C"):                         # landmark folders needed by B and C
+            try:
+                pfj("config").check_points(_cfg(_dir(c, m)))
+            except FileNotFoundError as e:
+                book.add(c, "points " + m, False, str(e).splitlines()[0])
         for m in BUILT:
             if m == "B" and not _b_ready(c):
                 continue
             vc = _model(c, m)
             if os.path.exists(os.path.join(vc["out_dir"], vc["job"] + ".inp")) and not a.redo:
                 continue
-            ok = _py("pfj", ["build", _dir(c, m)])
-            book.add(c, "build " + m, ok)
+            ok, err = _py("pfj", ["build", _dir(c, m)])
+            book.add(c, "build " + m, ok, err)
     path = qc_page(root, cases)
     print("\nQC overview: %s\nLook at every model before `run`. To leave a patient out, add its "
           "folder name to %s" % (path, os.path.join(root, "cohort_exclude.txt")))
@@ -457,10 +473,10 @@ def step_run(root, a):
     print("%d Abaqus jobs to run with %d CPUs" % (len(todo), a.cpus))
     for i, (c, m, vc) in enumerate(todo, 1):
         print("\n=== %d/%d  %s  model %s ===" % (i, len(todo), os.path.basename(c), m))
-        _py("pfj", ["run", _dir(c, m), "--cpus", str(a.cpus)])
+        _, err = _py("pfj", ["run", _dir(c, m), "--cpus", str(a.cpus)])
         st = _sta_state(vc["out_dir"], vc["job"])
         book.add(c, "run " + m, st == "done", "" if st == "done" else
-                 "see %s.msg / .sta" % os.path.join(vc["out_dir"], vc["job"]))
+                 "%s  (see %s.msg / .sta)" % (err, os.path.join(vc["out_dir"], vc["job"])))
 
 
 def step_extract(root, a):
@@ -476,14 +492,14 @@ def step_extract(root, a):
             out = os.path.join(vc["out_dir"], "OUT")
             if _has_csvs(out) and not a.redo:
                 continue
-            ok = _py("pfj", ["post", _dir(c, m)])
-            book.add(c, "csv " + m, ok and _has_csvs(out))
+            ok, err = _py("pfj", ["post", _dir(c, m)])
+            book.add(c, "csv " + m, ok and _has_csvs(out), err)
         hb = _hb(c)
         if hb["odb"]:
             out = _hb_out(c, hb)
             if not _has_csvs(out) or a.redo:
-                ok = _py("pfj", ["post", _dir(c, "A"), "--odb", hb["odb"]])
-                book.add(c, "csv A", ok and _has_csvs(out))
+                ok, err = _py("pfj", ["post", _dir(c, "A"), "--odb", hb["odb"]])
+                book.add(c, "csv A", ok and _has_csvs(out), err)
 
 
 PAIRS = [("B", "A"), ("C", "A"), ("D", "A"), ("C", "B"), ("D", "B"), ("D", "C")]
