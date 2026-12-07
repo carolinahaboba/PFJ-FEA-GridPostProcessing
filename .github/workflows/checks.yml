@@ -35,6 +35,7 @@ jobs:
         run: |
           python -m pyflakes pfjpost validation
           python -m pfjpost --help
+          python -m pfjpost.cohort --help
       - name: PFJ-FEA is found next to this repository
         working-directory: PFJ-FEA-GridPostProcessing
         run: python -c "from pfjpost.pfj_link import pfj; pfj('config'); pfj('pipeline'); print('PFJ-FEA found')"

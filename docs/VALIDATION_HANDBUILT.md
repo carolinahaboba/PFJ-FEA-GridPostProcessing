@@ -45,3 +45,75 @@ the hand-built job):
 ```
 python validation/validate_build.py "<patient folder path>" "<hand-built Job-####.inp>"
 ```
+
+## A whole cohort at once
+
+For several patients, `pfjpost.cohort` builds, runs and compares four models of every
+patient:
+
+| Model | What it is | Its difference from A shows |
+|---|---|---|
+| **A** | the hand-built model (Abaqus/CAE) | (the reference) |
+| **B** | PFJ-FEA with the MRI points and every hand-made choice of A: tendon and quadriceps membrane as moved in A, patella position, femur axes, tibial plane, MPFL nodes | the error of the pipeline itself (same inputs) |
+| **C** | PFJ-FEA with the MRI points, no further edits | the effect of the hand edits (and C vs B shows it directly) |
+| **D** | PFJ-FEA without the MRI points: landmarks proposed on the segmentations | the effect of also leaving out the MRI points |
+
+**Folders.** One cohort folder, one folder per patient (named as the patient ID), and in it
+the folders `A`, `B`, `C`, `D`:
+```
+<cohort folder>\
+  138904641170\
+    A\   5 STLs, point folders, the hand-built job: one .odb + its .inp and/or the .cae
+    B\   5 STLs, point folders (INFPAT, RF, SUPPAT, TIBTUB, VL, VM)
+    C\   5 STLs, point folders
+    D\   5 STLs (point folders not needed)
+  0387950be170\
+  ...
+```
+* Only one `.odb` in each `A` folder. If A has no `.inp`, it is written from the `.cae`.
+* The knee side comes from the VM/VL points (asked only if they cannot tell) and is saved in
+  A, B, C and D.
+* The meshes are made once with Sculpt in C and copied to B and D, so B, C and D share one
+  mesh. With the same STLs and settings it is the hand-built model's mesh; `prepare` checks
+  this and warns if not.
+* Each of B, C, D is a normal PFJ-FEA patient folder: its `pfj_case.yaml` holds what makes it
+  B (A's choices, written by `prepare`) or D (`points_source: proposal`). Results are in its
+  `pfj_out\NoTTO\`.
+
+**Commands** (in the PFJ-FEA-GridPostProcessing folder):
+```
+python -m pfjpost.cohort status  "<cohort folder>"
+python -m pfjpost.cohort prepare "<cohort folder>"
+    -> open <cohort folder>\cohort_out\qc_overview.html and check every model
+python -m pfjpost.cohort all     "<cohort folder>" --cpus 18
+```
+* `status`: a table of patients x steps (done / not yet / failed). Use it at any time.
+* `prepare`: knee sides, meshes, hand-built `.inp`, B's settings from A (report in
+  `B\pfj_out\B_from_A.txt`), D's settings, and the build of B, C and D. Ends with
+  `qc_overview.html`: the QC images of B, C and D side by side for every patient, with the
+  warnings. No Abaqus run yet.
+* `all` = `run` + `extract` + `compare`, which can also be started one at a time:
+  * `run` runs B, C and D where not finished, one after the other, unattended. A job that
+    fails is logged and the run goes on. After a fix (see PFJ-FEA TROUBLESHOOTING),
+    `run --retry-failed` runs it again.
+  * `extract` writes the CSVs of B, C, D and of the hand-built `.odb` in A.
+  * `compare` compares B, C and D with A for each patient (in `<patient>\compare_ABCD\`,
+    with the femur axes of B = those of A) and makes the cohort tables and figures.
+
+Every step skips what is already done, so it can simply be started again after a crash, a
+fix or a new patient. `--patients 138904641170 0387950be170` limits a step to some patients.
+To leave a patient out, add its folder name to `<cohort folder>\cohort_exclude.txt` (one per
+line, `# reason` allowed).
+
+**Results** in `<cohort folder>\cohort_out\`:
+
+| File | Content |
+|---|---|
+| `cohort_summary.txt` | readable: median [min, max] across patients of the error of B, C and D, for the main metrics |
+| `cohort_summary.csv` | every model x region x metric: median, quartiles, min, max and worst patient of the error of the 0–90° mean, of the mean and maximum error over 0–90°, of the band error, and of r |
+| `cohort_errors_all.csv` | all per-patient error rows together |
+| `cohort_errors.png` | error of the 0–90° mean of B, C and D, one dot per patient (box = quartiles) |
+| `cohort_bland_altman.png` | Bland–Altman plots (bias, ±1.96 SD) of patella area, mean pressure and force |
+| `qc_overview.html` | QC images of B, C and D (from `prepare`) |
+| `cohort_log.csv` | every action with date, result and notes |
+| `patient_key.csv` | the anonymous labels P01, P02 … used in tables and figures, and the patient folders they stand for. **Keep it private.** |

@@ -45,7 +45,10 @@ def _rigid_offset(A, B, max_shift=10.0, n_sample=80, seed=0):
         if ok.sum() < 10:
             break
         t = t + np.median(A[k[ok]] - (B[ok] + t), axis=0)
-    d, _ = tree.query(B + t)
+    # residual: every hand-built node (A) to the nearest node of the moved case mesh. Not the
+    # other way round: hand-built jobs keep only the cartilage and skin nodes, so the interior
+    # bone nodes of the case mesh have no partner even when the mesh is the same.
+    d, _ = cKDTree(B + t).query(A)
     return t, d
 
 
@@ -189,4 +192,26 @@ def write_variant(case_dir, name, var):
             lines[start:end] = block
     with open(path, "w") as f:
         f.write("\n".join(lines) + "\n")
+    return path
+
+
+def write_settings(case_dir, var):
+    """Write the matched choices as the patient's own settings (top-level sections of
+    pfj_case.yaml, replacing sections of the same name), so that the normal model of that
+    folder is the hand-matched model."""
+    path = os.path.join(case_dir, config.CASE_FILE)
+    lines = open(path).read().splitlines() if os.path.exists(path) else []
+    keep, skip = [], False
+    for l in lines:
+        m = re.match(r"^([A-Za-z_]\w*):", l)
+        if m:
+            skip = m.group(1) in var
+        elif l.strip() and not l.startswith(" "):
+            skip = False
+        if not skip:
+            keep.append(l)
+    block = to_yaml("_", var).splitlines()[1:]               # drop the "  _:" line
+    keep += [b[4:] for b in block]                           # level 2 -> level 0
+    with open(path, "w") as f:
+        f.write("\n".join(keep) + "\n")
     return path

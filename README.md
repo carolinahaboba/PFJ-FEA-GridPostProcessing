@@ -55,6 +55,7 @@ is the patient folder used with PFJ-FEA, in quotes.
 | `python -m pfjpost compare "<patient folder path>" --reference "<CSV folder>"` | one or more PFJ-FEA models against a reference model |
 | `python -m pfjpost report "NoTTO=<CSV folder>" "TTO=<CSV folder>" --side R` | tables and figures from any folders of extraction CSVs |
 | `python -m pfjpost matchmanual "<patient folder path>" --manual "<Job-####.inp>"` | validation: rebuild a patient with the choices of a hand-built model |
+| `python -m pfjpost.cohort <step> "<cohort folder>"` | validation cohort: models B, C, D of every patient against the hand-built model A (steps `status`, `prepare`, `all`) |
 
 `python -m pfjpost --help` lists every option.
 
@@ -110,7 +111,11 @@ python -m pfjpost report "NoTTO=<CSV folder>" "TTO=<CSV folder>" --side R --pati
 ## Validation against models built by hand
 
 How to check PFJ-FEA against a model of the same patient assembled by hand in Abaqus/CAE:
-[docs/VALIDATION_HANDBUILT.md](docs/VALIDATION_HANDBUILT.md).
+[docs/VALIDATION_HANDBUILT.md](docs/VALIDATION_HANDBUILT.md). For a whole cohort
+(models A = hand-built, B = automatic with A's hand edits, C = automatic with the MRI points,
+D = automatic without MRI points, for every patient, with cohort tables and Bland–Altman
+plots), see its section
+[A whole cohort at once](docs/VALIDATION_HANDBUILT.md#a-whole-cohort-at-once).
 
 ## Definitions
 
@@ -127,6 +132,9 @@ pfjpost/              Python package
   figures.py            GIF and 15-degree window figures
   compare.py            model comparisons and error tables
   match_manual.py       HandMatch variant from a hand-built Abaqus job
+  cohort.py             validation cohort: prepare, run, extract, compare, cohort summary
+  handbuilt.py          finds the hand-built model's files; .inp from the .cae
+  abaqus_cae_to_inp.py  Abaqus/CAE script used by handbuilt.py
   pfj_link.py           finds the PFJ-FEA package (validation tools only)
 validation/
   validate_build.py     build check against a hand-built Abaqus job
