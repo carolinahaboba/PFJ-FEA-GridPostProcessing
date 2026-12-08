@@ -147,6 +147,22 @@ def _sta_state(folder, job):
     return "failed"
 
 
+def _sta_error(folder, job):
+    """First Abaqus error of a job (with its continuation line and the time it happened)."""
+    sta = os.path.join(folder, job + ".sta")
+    if not os.path.exists(sta):
+        return ""
+    lines = open(sta, errors="ignore").read().splitlines()
+    for i, l in enumerate(lines):
+        if "***ERROR" in l:
+            txt = " ".join(x.strip() for x in lines[i:i + 3] if x.strip() and "***ERROR" not in x
+                           or x is l)
+            last = [x for x in lines[:i] if x.strip()[:1].isdigit()]
+            when = ("; last increment: " + " ".join(last[-1].split()[:4])) if last else ""
+            return (txt + when)[:300]
+    return ""
+
+
 def _has_csvs(folder):
     return bool(glob.glob(os.path.join(folder, "peak_track*.csv")))
 
@@ -489,7 +505,8 @@ def step_run(root, a):
         _, err = _py("pfj", ["run", _dir(c, m), "--cpus", str(a.cpus)])
         st = _sta_state(vc["out_dir"], vc["job"])
         book.add(c, "run " + m, st == "done", "" if st == "done" else
-                 "%s  (see %s.msg / .sta)" % (err, os.path.join(vc["out_dir"], vc["job"])))
+                 "%s  (see %s.msg / .sta)" % (_sta_error(vc["out_dir"], vc["job"]) or err,
+                                              os.path.join(vc["out_dir"], vc["job"])))
 
 
 def step_extract(root, a):
