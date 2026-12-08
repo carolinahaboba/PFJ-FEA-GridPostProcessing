@@ -17,6 +17,8 @@ with (L) / (R), from the STL names (..._FEMB_L.stl) or from the VM/VL points.
 
 Steps (each one skips what is already done, so it can be repeated after a crash or a fix):
   status    table: patients x steps (done / not yet / failed)
+            (prepare also writes B\\pfj_out\\A_vs_B_jobs.txt: what still differs between the
+            jobs of A and B, see python -m pfjpost.jobdiff)
   prepare   knee side, Sculpt meshes (made once in C, copied to B and D), hand-built .inp
             (from the .cae if needed), B settings from A, D settings, build of B, C, D, and
             the QC overview page -> look at it before `run`
@@ -402,6 +404,17 @@ def step_prepare(root, a):
                 continue
             ok, err = _py("pfj", ["build", _dir(c, m)])
             book.add(c, "build " + m, ok, err)
+            if ok and m == "B" and hb["inp"]:               # what still differs between A and B
+                try:
+                    from . import jobdiff
+                    txt = jobdiff.report(hb["inp"], os.path.join(vc["out_dir"], vc["job"] + ".inp"))
+                    rep = os.path.join(_dir(c, "B"), "pfj_out", "A_vs_B_jobs.txt")
+                    with open(rep, "w") as f:
+                        f.write(txt + "\n")
+                    n = sum(1 for l in txt.splitlines() if l.startswith("!!"))
+                    book.add(c, "A vs B jobs", n == 0, "%d differences flagged, see %s" % (n, rep))
+                except Exception as e:
+                    book.add(c, "A vs B jobs", False, str(e))
     path = qc_page(root, cases)
     print("\nQC overview: %s\nLook at every model before `run`. To leave a patient out, add its "
           "folder name to %s" % (path, os.path.join(root, "cohort_exclude.txt")))

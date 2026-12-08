@@ -95,6 +95,11 @@ python -m pfjpost.cohort all     "<cohort folder>" --cpus 18
   `B\pfj_out\B_from_A.txt`), D's settings, and the build of B, C and D. Ends with
   `qc_overview.html`: the QC images of B, C and D side by side for every patient, with the
   warnings. No Abaqus run yet.
+* After building B, `prepare` also compares the two job files of A and B
+  (`B\pfj_out\A_vs_B_jobs.txt`): positions of all parts, reference points, masses, MPFL,
+  plane, steps, amplitudes, boundary conditions, loads and materials. Lines with `!!` are
+  differences. The same comparison for any two jobs:
+  `python -m pfjpost.jobdiff "<job A.inp>" "<job B.inp>"`.
 * `all` = `run` + `extract` + `compare`, which can also be started one at a time:
   * `run` runs B, C and D where not finished, one after the other, unattended. A job that
     fails is logged and the run goes on. After a fix (see PFJ-FEA TROUBLESHOOTING),
