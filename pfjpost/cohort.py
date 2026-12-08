@@ -139,6 +139,9 @@ def _sta_state(folder, job):
     sta = os.path.join(folder, job + ".sta")
     if not os.path.exists(sta):
         return "missing"
+    inp = os.path.join(folder, job + ".inp")
+    if os.path.exists(inp) and os.path.getmtime(inp) > os.path.getmtime(sta):
+        return "missing"                       # rebuilt after that run: the run is out of date
     txt = open(sta, errors="ignore").read()
     if "COMPLETED SUCCESSFULLY" in txt.upper():
         return "done"
@@ -167,6 +170,15 @@ def _has_csvs(folder):
     return bool(glob.glob(os.path.join(folder, "peak_track*.csv")))
 
 
+def _csvs_current(vc):
+    """CSVs of a model that exist and were extracted after its last run."""
+    out = os.path.join(vc["out_dir"], "OUT")
+    f = glob.glob(os.path.join(out, "peak_track*.csv"))
+    if not f or _sta_state(vc["out_dir"], vc["job"]) != "done":
+        return False
+    return os.path.getmtime(f[0]) >= os.path.getmtime(os.path.join(vc["out_dir"], vc["job"] + ".sta"))
+
+
 def _b_ready(case):
     return os.path.exists(os.path.join(_dir(case, "B"), "pfj_out", "B_from_A.txt"))
 
@@ -193,7 +205,7 @@ def state(case):
         s["build " + m] = "done" if os.path.exists(os.path.join(vc["out_dir"], vc["job"] + ".inp")) \
             else "missing"
         s["run " + m] = _sta_state(vc["out_dir"], vc["job"])
-        s["csv " + m] = "done" if _has_csvs(os.path.join(vc["out_dir"], "OUT")) else "missing"
+        s["csv " + m] = "done" if _csvs_current(vc) else "missing"
     s["csv A"] = "done" if hb["odb"] and _has_csvs(_hb_out(case, hb)) else "missing"
     s["compare"] = "done" if glob.glob(os.path.join(case, CMP, "vs_A", "compare_errors_*.csv")) \
         else "missing"
@@ -520,7 +532,7 @@ def step_extract(root, a):
             if _sta_state(vc["out_dir"], vc["job"]) != "done":
                 continue
             out = os.path.join(vc["out_dir"], "OUT")
-            if _has_csvs(out) and not a.redo:
+            if _csvs_current(vc) and not a.redo:
                 continue
             ok, err = _py("pfj", ["post", _dir(c, m)])
             book.add(c, "csv " + m, ok and _has_csvs(out), err)
@@ -557,7 +569,7 @@ def step_compare(root, a):
                 vc = _model(c, m)
             except Exception:
                 continue
-            if _has_csvs(os.path.join(vc["out_dir"], "OUT")):
+            if _csvs_current(vc):
                 csvs[m] = os.path.join(vc["out_dir"], "OUT")
                 p = os.path.join(vc["out_dir"], "pfj_meta.json")
                 if meta is None and os.path.exists(p):     # B first: the femur axes of A
