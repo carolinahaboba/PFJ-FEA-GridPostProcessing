@@ -30,7 +30,8 @@ Steps (each one skips what is already done, so it can be repeated after a crash 
   all       run + extract + compare
 
 Patients listed in <cohort folder>\\cohort_exclude.txt (one folder name per line, "# reason"
-allowed) are skipped. --patients P1 P2 limits a step to some patients.
+allowed) are skipped. --patients P1 P2 limits a step to some patients, --models B to some
+models (e.g. only B against A).
 """
 import argparse
 import csv
@@ -789,9 +790,14 @@ def main(argv=None):
     ap.add_argument("--retry-failed", action="store_true", help="run: also re-run failed jobs")
     ap.add_argument("--redo", action="store_true",
                     help="prepare/extract: redo steps that are already done")
+    ap.add_argument("--models", nargs="+", choices=["B", "C", "D"],
+                    help="only these models (e.g. --models B: run, extract and compare only B "
+                         "against A; compare then rewrites the comparisons with B only)")
     ap.add_argument("--no-figures", action="store_true",
                     help="compare: only tables for each patient (cohort figures are still made)")
     a = ap.parse_args(argv)
+    if a.models:
+        BUILT[:] = [m for m in ("B", "C", "D") if m in a.models]
     root = os.path.abspath(a.root.strip('"'))
     if not os.path.isdir(root):
         raise SystemExit("Not a folder: %s" % root)
