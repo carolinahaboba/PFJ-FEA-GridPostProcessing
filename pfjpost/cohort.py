@@ -574,6 +574,8 @@ def step_compare(root, a):
                 p = os.path.join(vc["out_dir"], "pfj_meta.json")
                 if meta is None and os.path.exists(p):     # B first: the femur axes of A
                     meta = json.load(open(p))
+        # old comparisons go: a model that was rebuilt and has not run again must not stay in
+        shutil.rmtree(os.path.join(c, CMP), ignore_errors=True)
         if meta is None:
             print("  %s: nothing to compare yet" % os.path.basename(c))
             continue
