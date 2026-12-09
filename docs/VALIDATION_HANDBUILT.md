@@ -76,9 +76,11 @@ the folders `A`, `B`, `C`, `D`:
   from the VM/VL points. If these disagree, or none tells, `prepare` asks at the start. It is
   saved in A, B, C and D.
 * STL names: `_FEM-B`, `_FEMB`, `_FEM_B`, with or without `_L` / `_R`, mixed styles allowed.
-* The meshes are made once with Sculpt in C and copied to B and D, so B, C and D share one
-  mesh. With the same STLs and settings it is the hand-built model's mesh; `prepare` checks
-  this and warns if not.
+* B uses the femur and patella meshes of A's own job (`mesh: from_inp` in B's
+  `pfj_case.yaml`): A and B have the same mesh, so B vs A tests only the automatic set-up.
+  C and D share one Sculpt mesh (made once in C, copied to D).
+* `--models B` limits `prepare`, `run`, `extract` and `compare` to some models (e.g. only
+  B against A). A B built before this change is rebuilt by `prepare` with A's meshes.
 * Each of B, C, D is a normal PFJ-FEA patient folder: its `pfj_case.yaml` holds what makes it
   B (A's choices, written by `prepare`) or D (`points_source: proposal`). Results are in its
   `pfj_out\NoTTO\`.

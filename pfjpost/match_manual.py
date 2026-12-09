@@ -7,6 +7,7 @@ reproduces its manual choices with the automatic pipeline (for validation):
   * femur coordinate system (*Transform)
   * tibial plane (exact position and orientation)
   * MPFL attachment nodes (the mesh nodes closest to the hand-picked ones)
+  * optionally (job_mesh=True) the femur and patella meshes of the hand-built job itself
 Loads, connector stiffnesses, materials and contact are compared and differences printed.
 
     python -m pfjpost matchmanual "<patient folder path>" --manual "<hand-built Job-####.inp>"
@@ -67,13 +68,20 @@ def _placement(d, part, case_xyz):
     return t, float(np.median(dist)), note
 
 
-def match(cfg, manual_path):
-    """Returns (variant dict, report lines)."""
+def match(cfg, manual_path, job_mesh=False):
+    """Returns (variant dict, report lines, soft tissue). job_mesh: B uses the femur and patella
+    meshes of the hand-built job (mesh: from_inp), so match against those instead of the
+    patient folder's Sculpt meshes."""
     d = parse(manual_path)
     rep, var = [], {}
     f = cfg["files"]
-    fem = mesh.load_part(f["femur_mesh"], "femur")
-    pat = mesh.load_part(f["patella_mesh"], "patella")
+    if job_mesh:
+        fem = mesh.from_job_inp(manual_path, "femur")
+        pat = mesh.from_job_inp(manual_path, "patella")
+        rep.append("meshes     : femur and patella of the hand-built job (the same mesh as A)")
+    else:
+        fem = mesh.load_part(f["femur_mesh"], "femur")
+        pat = mesh.load_part(f["patella_mesh"], "patella")
 
     # femur / patella position: the instance placement written in the hand-built job (exact,
     # whatever mesh the patient folder has). The node-by-node mesh match is only a check.

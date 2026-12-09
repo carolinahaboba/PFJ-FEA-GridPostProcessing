@@ -19,7 +19,8 @@ Steps (each one skips what is already done, so it can be repeated after a crash 
   status    table: patients x steps (done / not yet / failed)
             (prepare also writes B\\pfj_out\\A_vs_B_jobs.txt: what still differs between the
             jobs of A and B, see python -m pfjpost.jobdiff)
-  prepare   knee side, Sculpt meshes (made once in C, copied to B and D), hand-built .inp
+  prepare   knee side, Sculpt meshes (made once in C, copied to D; B uses the femur and
+            patella meshes of A's job), hand-built .inp
             (from the .cae if needed), B settings from A, D settings, build of B, C, D, and
             the QC overview page -> look at it before `run`
   run       runs B, C and D where not finished (unattended, one after the other)
@@ -181,7 +182,9 @@ def _csvs_current(vc):
 
 
 def _b_ready(case):
-    return os.path.exists(os.path.join(_dir(case, "B"), "pfj_out", "B_from_A.txt"))
+    """B has A's settings and A's femur/patella meshes (mesh: from_inp)."""
+    return (os.path.exists(os.path.join(_dir(case, "B"), "pfj_out", "B_from_A.txt"))
+            and bool((_cfg(_dir(case, "B")).get("mesh") or {}).get("from_inp")))
 
 
 def state(case):
@@ -365,8 +368,11 @@ def _b_from_a(case, hb, book):
     """B = A's hand-made choices as B's own settings (pfj_case.yaml)."""
     from . import match_manual
     try:
-        var, rep, _ = match_manual.match(_cfg(_dir(case, "B")), hb["inp"])
+        var, rep, _ = match_manual.match(_cfg(_dir(case, "B")), hb["inp"], job_mesh=True)
         match_manual.write_settings(_dir(case, "B"), var)
+        # B uses A's own femur and patella meshes: B vs A then tests only the automatic set-up
+        pfj("config").set_case_value(_dir(case, "B"), "mesh", "from_inp",
+                                     '"%s"' % os.path.abspath(hb["inp"]).replace("\\", "/"))
         os.makedirs(os.path.join(_dir(case, "B"), "pfj_out"), exist_ok=True)
         with open(os.path.join(_dir(case, "B"), "pfj_out", "B_from_A.txt"), "w") as f:
             f.write("Model B = hand-made choices of the hand-built job %s\n" % hb["inp"]
@@ -417,8 +423,9 @@ def step_prepare(root, a):
             hb = _hb(c)
         if hb["inp"] is None:
             book.add(c, "A: hand-built job", False, "; ".join(hb["problems"]) or "no .inp")
-        elif a.redo or not _b_ready(c):
-            _b_from_a(c, hb, book)
+        b_new = False
+        if hb["inp"] is not None and (a.redo or not _b_ready(c)):
+            b_new = _b_from_a(c, hb, book)              # new B settings: B is built again
         _d_settings(c)
         for m in ("B", "C"):                         # landmark folders needed by B and C
             try:
@@ -429,7 +436,8 @@ def step_prepare(root, a):
             if m == "B" and not _b_ready(c):
                 continue
             vc = _model(c, m)
-            if os.path.exists(os.path.join(vc["out_dir"], vc["job"] + ".inp")) and not a.redo:
+            if os.path.exists(os.path.join(vc["out_dir"], vc["job"] + ".inp")) and not a.redo \
+                    and not (m == "B" and b_new):
                 continue
             ok, err = _py("pfj", ["build", _dir(c, m)])
             book.add(c, "build " + m, ok, err)
