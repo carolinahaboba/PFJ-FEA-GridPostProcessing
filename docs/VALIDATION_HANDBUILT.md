@@ -82,7 +82,8 @@ the folders `A`, `B`, `C`, `D`:
   check also compares those faces and the contact definitions.
   B also copies A's run settings: reference points, masses and rotary inertias of femur and
   patella, mass scaling of each step, tibia load (value and step), connector loads (value
-  and amplitude) and amplitudes that the template does not have.
+  and amplitude), amplitudes that the template does not have, and the friction of each
+  contact property.
   C and D share one Sculpt mesh (made once in C, copied to D).
 * `--models B` limits `prepare`, `run`, `extract` and `compare` to some models (e.g. only
   B against A). A B built before this change is rebuilt by `prepare` with A's meshes.
@@ -104,7 +105,8 @@ python -m pfjpost.cohort all     "<cohort folder>" --cpus 18
   warnings. No Abaqus run yet.
 * After building B, `prepare` also compares the two job files of A and B
   (`B\pfj_out\A_vs_B_jobs.txt`): positions of all parts, reference points, masses, MPFL,
-  plane, steps, amplitudes, boundary conditions, loads and materials. Lines with `!!` are
+  plane, contact surfaces and definitions, steps, amplitudes, boundary conditions, loads
+  and materials. Lines with `!!` are
   differences. The same comparison for any two jobs:
   `python -m pfjpost.jobdiff "<job A.inp>" "<job B.inp>"`.
 * `all` = `run` + `extract` + `compare`, which can also be started one at a time:

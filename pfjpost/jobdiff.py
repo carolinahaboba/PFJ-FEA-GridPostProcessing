@@ -44,10 +44,20 @@ def _norm(s):
     return re.sub(r"(?<![A-Z_\d.\-])[-+]?(\d+\.?\d*|\.\d+)(E[-+]?\d+)?(?![A-Z_\d])", _num, s)
 
 
+def _contact_row(line):
+    """A contact line written one way: the two surfaces of a pair in alphabetical order, the
+    tibial plane surface as PLANE (CAE names it Plane or PlaneSurf)."""
+    v = [x for x in _norm(line).split(",")]
+    v = ["PLANE" if x == "PLANESURF" else x for x in v]
+    if len(v) >= 2 and v[0] and v[1]:
+        v[:2] = sorted(v[:2])
+    return ",".join(v)
+
+
 def read(path):
     d = _ip.parse(path)
     extra = {"rp": {}, "mass": {}, "rotary": {}, "steps": [], "amp": {}, "blocks": {},
-             "contact": [], "path": path}
+             "contact": {}, "path": path}
     part = step = sint = None
     key = None
     buf = []
@@ -69,8 +79,11 @@ def read(path):
         elif kind == "contact":
             owner = (sint + ":") if sint and name.upper().startswith(("*FRICTION", "*SURFACE B")) \
                 else ""
-            extra["contact"].append(owner + _norm(name) + "|"
-                                    + "|".join(sorted(_norm(l) for l in buf)))
+            head = owner + _norm(name)
+            rows = [_contact_row(l) for l in buf]
+            if head.startswith("*SURFACEINTERACTION"):
+                rows = [r for r in rows if r != "1.0,"]   # out-of-plane thickness 1 = default
+            extra["contact"].setdefault(head, set()).update(r for r in rows if r)
         elif kind == "dyn" and buf:
             extra["steps"][-1]["time"] = buf[0].strip()
         elif kind == "bulk" and buf:
@@ -252,13 +265,17 @@ def report(pa, pb):
         nb = int((cKDTree(fa).query(fb)[0] > 0.01).sum()) if len(fa) else len(fb)
         L.append("%s %s CARTILAGEART: A %d faces, B %d faces; %d of A's not in B, %d of B's "
                  "not in A" % ("!!" if na or nb else "  ", part, len(fa), len(fb), na, nb))
-    ca, cb = sorted(A["contact"]), sorted(B["contact"])
+    ca, cb = A["contact"], B["contact"]
     if ca == cb:
-        L.append("   contact definitions: identical (%d blocks)" % len(ca))
-    for x in sorted(set(ca) - set(cb)):
-        L.append("!! contact only in A: %s" % x[:160])
-    for x in sorted(set(cb) - set(ca)):
-        L.append("!! contact only in B: %s" % x[:160])
+        L.append("   contact definitions: identical (%d keywords)" % len(ca))
+    for k in sorted(set(ca) | set(cb)):
+        xa, xb = ca.get(k), cb.get(k)
+        if xa == xb:
+            continue
+        if xa is None or xb is None:
+            L.append("!! contact %s only in %s" % (k, "B" if xa is None else "A"))
+            continue
+        L.append("!! contact %s: A %s | B %s" % (k, sorted(xa - xb)[:6], sorted(xb - xa)[:6]))
 
     L += ["", "RIGID BODIES"]
     for part in ("Femur", "Patella", "Tibia"):

@@ -234,6 +234,29 @@ def _template_amp_names(cfg):
     return names
 
 
+def _friction(path):
+    """{interaction property name: friction coefficient} of a job."""
+    out, cur, nxt = {}, None, False
+    with open(path, encoding="latin-1") as f:
+        for line in f:
+            if line.startswith("**"):
+                continue
+            u = line.strip().upper()
+            if nxt and u and not u.startswith("*"):
+                out[cur] = float(u.split(",")[0])
+                nxt = False
+                continue
+            nxt = False
+            if u.startswith("*SURFACE INTERACTION"):
+                m = re.search(r'NAME\s*=\s*"?([^",]+)', line, re.I)
+                cur = m.group(1).strip() if m else None
+            elif u.startswith("*FRICTION") and cur:
+                nxt = True
+            elif u.startswith("*") and not u.startswith("*SURFACE BEHAVIOR"):
+                cur = None
+    return out
+
+
 def _match_run_settings(cfg, manual_path, tf, var, rep):
     """Rigid bodies, mass scaling, loads and amplitudes of the hand-built job -> var."""
     from . import jobdiff
@@ -282,6 +305,11 @@ def _match_run_settings(cfg, manual_path, tf, var, rep):
         var["amplitudes_extra"] = extra
         rep.append("amplitudes copied from the job: %s"
                    % ", ".join(a["name"] for a in extra.values()))
+    fr = _friction(manual_path)
+    if fr:
+        var["friction"] = fr
+        rep.append("friction   : %s (as in the job)"
+                   % ", ".join("%s %g" % kv for kv in fr.items()))
 
 
 def to_yaml(name, var, indent=2):
