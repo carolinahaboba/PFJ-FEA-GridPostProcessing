@@ -7,6 +7,9 @@ reproduces its manual choices with the automatic pipeline (for validation):
   * femur coordinate system (*Transform)
   * tibial plane (exact position and orientation)
   * MPFL attachment nodes (the mesh nodes closest to the hand-picked ones)
+  * rigid bodies: reference points, masses and rotary inertias of the femur and patella
+  * steps and loads: mass scaling per step, tibia load (value, step), quadriceps and MPFL
+    connector loads (value, amplitude, incl. amplitudes the template does not have)
   * optionally (job_mesh=True) the femur and patella meshes of the hand-built job itself
 Loads, connector stiffnesses, materials and contact are compared and differences printed.
 
@@ -159,6 +162,8 @@ def match(cfg, manual_path, job_mesh=False):
         var["mpfl"] = {"patella_nodes": pn, "femur_nodes": fn}
         rep.append("MPFL       : %d wires, matched to mesh nodes within %.3f mm" % (len(pn), max(dist)))
 
+    _match_run_settings(cfg, manual_path, tf, var, rep)
+
     # settings that the variant does not change: just compare
     s = d["settings"]
     rep.append("hand-built loads      : %s" % "; ".join(s.get("loads", [])))
@@ -167,6 +172,116 @@ def match(cfg, manual_path, job_mesh=False):
     for k, v in sorted(s.get("materials", {}).items()):
         rep.append("hand-built material   : %-22s %s" % (k, v))
     return var, rep, st
+
+
+def _amp_name(line):
+    m = re.search(r'AMPLITUDE\s*=\s*("[^"]+"|[^,\s]+)', line, re.I)
+    return m.group(1).strip('"') if m else None
+
+
+def _loads_and_amplitudes(path):
+    """Loads of a CAE job per step: {'tibia'|'quad'|'mpfl': (step, value, amplitude)}, the
+    mass-scaling dt of each step, and every amplitude {NAME: {name, options, values}}."""
+    loads, dts, amps = {}, [], {}
+    step, mode, amp = 0, None, None
+    with open(path, encoding="latin-1") as f:
+        lines = f.read().splitlines()
+    for line in lines:
+        if line.startswith("**"):
+            continue
+        u = line.upper().replace(" ", "")
+        if line.startswith("*"):
+            mode = None
+            if u.startswith("*STEP"):
+                step += 1
+            elif u.startswith("*CLOAD"):
+                mode, amp = "cload", _amp_name(line)
+            elif u.startswith("*CONNECTORLOAD"):
+                mode, amp = "conn", _amp_name(line)
+            elif u.startswith("*FIXEDMASSSCALING") and step:
+                m = re.search(r"DT=([-+\d.eE]+)", line.replace(" ", ""), re.I)
+                dts.append((step, float(m.group(1)) if m else None))
+            elif u.startswith("*AMPLITUDE"):
+                m = re.search(r'NAME\s*=\s*("[^"]+"|[^,]+)', line, re.I)
+                name = m.group(1).strip().strip('"')
+                opts = [o.strip() for o in line.split(",")[1:]
+                        if not o.strip().upper().startswith("NAME")]
+                amps[name.upper()] = {"name": name, "options": ", ".join(opts), "values": []}
+                mode = ("amp", name.upper())
+            continue
+        v = [x.strip() for x in line.split(",") if x.strip()]
+        if not v:
+            continue
+        if isinstance(mode, tuple):
+            amps[mode[1]]["values"] += [float(x) for x in v]
+        elif mode == "cload" and "RP-TIBIA" in v[0].upper() and len(v) >= 3:
+            loads["tibia"] = (step, float(v[2]), amp)
+        elif mode == "conn" and len(v) >= 3:
+            w = v[0].upper()
+            key = "quad" if w.startswith("WIRE-1") else "mpfl" if w.startswith("WIRE-2") else None
+            if key:
+                loads[key] = (step, float(v[2]), amp)
+    return loads, dts, amps
+
+
+def _template_amp_names(cfg):
+    names = set()
+    with open(cfg["files"]["template"], encoding="latin-1") as f:
+        for line in f:
+            m = re.match(r'\*Amplitude,\s*name=("[^"]+"|[^,\s]+)', line, re.I)
+            if m:
+                names.add(m.group(1).strip('"').upper())
+    return names
+
+
+def _match_run_settings(cfg, manual_path, tf, var, rep):
+    """Rigid bodies, mass scaling, loads and amplitudes of the hand-built job -> var."""
+    from . import jobdiff
+    A = jobdiff.read(manual_path)
+    rig = {}
+    for part in ("Femur", "Patella"):
+        rp, m, r = jobdiff._rp_xyz(A, part), A["mass"].get(part.upper()), \
+            A["rotary"].get(part.upper())
+        if rp is None or not m or not r:
+            rep.append("%-10s : reference point / mass / rotary inertia not found in the job "
+                       "(computed from the mesh)" % part)
+            continue
+        r = (list(r) + [0.0] * 6)[:6]
+        rig[part.lower()] = {"rp": [round(float(x), 6) for x in rp - tf],
+                             "mass": float(m[0]), "inertia": [float(x) for x in r]}
+        rep.append("%-10s : reference point %s, mass %.4g t (as in the job)"
+                   % (part, np.round(rp, 2).tolist(), m[0]))
+    if rig:
+        var["rigid"] = rig
+    loads, dts, amps = _loads_and_amplitudes(manual_path)
+    if len(dts) == 3 and all(d is not None for _, d in dts):
+        var["steps"] = {"mass_scaling_dt_steps": [d for _, d in dts]}
+        rep.append("mass scaling dt per step : %s" % [d for _, d in dts])
+    else:
+        rep.append("NOTE: mass scaling not read (steps %s): the default is used" % dts)
+    ld = {}
+    if "tibia" in loads:
+        st, val, _ = loads["tibia"]
+        ld["tibia_force"], ld["tibia_force_step"] = val, st
+    extra, known = {}, _template_amp_names(cfg)
+    for key, name in (("quad", "quad_connector"), ("mpfl", "mpfl_connector")):
+        if key not in loads:
+            continue
+        st, val, amp = loads[key]
+        ld[name + "_force"] = val
+        if st != 3:
+            rep.append("NOTE: %s connector load is in step %d of the job (here: squat)" % (key, st))
+        if amp:
+            ld[name + "_amplitude"] = amp
+            if amp.upper() not in known and amp.upper() in amps:
+                extra["amp%d" % (len(extra) + 1)] = amps[amp.upper()]
+    if ld:
+        var["loads"] = ld
+        rep.append("loads      : %s" % ", ".join("%s %s" % kv for kv in ld.items()))
+    if extra:
+        var["amplitudes_extra"] = extra
+        rep.append("amplitudes copied from the job: %s"
+                   % ", ".join(a["name"] for a in extra.values()))
 
 
 def to_yaml(name, var, indent=2):

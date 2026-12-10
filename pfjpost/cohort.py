@@ -373,6 +373,8 @@ def _b_from_a(case, hb, book):
         # B uses A's own femur and patella meshes: B vs A then tests only the automatic set-up
         pfj("config").set_case_value(_dir(case, "B"), "mesh", "from_inp",
                                      '"%s"' % os.path.abspath(hb["inp"]).replace("\\", "/"))
+        # A ran with its own articular surface: no surface repair on A's mesh
+        pfj("config").set_case_value(_dir(case, "B"), "mesh", "repair_articular", "false")
         os.makedirs(os.path.join(_dir(case, "B"), "pfj_out"), exist_ok=True)
         with open(os.path.join(_dir(case, "B"), "pfj_out", "B_from_A.txt"), "w") as f:
             f.write("Model B = hand-made choices of the hand-built job %s\n" % hb["inp"]

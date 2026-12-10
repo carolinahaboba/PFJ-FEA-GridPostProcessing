@@ -78,6 +78,9 @@ the folders `A`, `B`, `C`, `D`:
 * STL names: `_FEM-B`, `_FEMB`, `_FEM_B`, with or without `_L` / `_R`, mixed styles allowed.
 * B uses the femur and patella meshes of A's own job (`mesh: from_inp` in B's
   `pfj_case.yaml`): A and B have the same mesh, so B vs A tests only the automatic set-up.
+  B also copies A's run settings: reference points, masses and rotary inertias of femur and
+  patella, mass scaling of each step, tibia load (value and step), connector loads (value
+  and amplitude) and amplitudes that the template does not have.
   C and D share one Sculpt mesh (made once in C, copied to D).
 * `--models B` limits `prepare`, `run`, `extract` and `compare` to some models (e.g. only
   B against A). A B built before this change is rebuilt by `prepare` with A's meshes.

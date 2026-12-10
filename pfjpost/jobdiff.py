@@ -31,10 +31,14 @@ def _num(m):
         return m.group(0)
 
 
+_INST = re.compile(r"(?<![A-Z_\d])(FEMUR|PATELLA|TIBIA|PLANE|TENDON|VI)[-_]1\.")
+
+
 def _norm(s):
-    """Upper case, no spaces, numbers written one way (1. = 1.0 = 1e0)."""
-    s = re.sub(r"\s+", "", s).upper()
-    return re.sub(r"(?<![A-Z_\d.])[-+]?(\d+\.?\d*|\.\d+)(E[-+]?\d+)?(?![A-Z_\d])", _num, s)
+    """Upper case, no spaces, numbers written one way (1. = 1.0 = 1e0), instance prefixes
+    written one way (Tibia-1.RP-Tibia = Tibia_1.RP-Tibia = RP-Tibia)."""
+    s = _INST.sub("", re.sub(r"\s+", "", s).upper())
+    return re.sub(r"(?<![A-Z_\d.\-])[-+]?(\d+\.?\d*|\.\d+)(E[-+]?\d+)?(?![A-Z_\d])", _num, s)
 
 
 def read(path):
@@ -82,7 +86,8 @@ def read(path):
                 elif part and u.startswith("*ROTARY INERTIA"):
                     key = ("rotary", part)
                 elif u.startswith("*AMPLITUDE"):
-                    key = ("amp", re.search(r"NAME=([^,\s]+)", line, re.I).group(1))
+                    key = ("amp", re.search(r'NAME\s*=\s*("[^"]+"|[^,]+)', line, re.I)
+                           .group(1).strip().strip('"'))
                 elif u.startswith("*STEP"):
                     m = re.search(r'NAME=("[^"]+"|[^,\s]+)', line, re.I)
                     step = "step %d" % (len(extra["steps"]) + 1)
@@ -166,8 +171,10 @@ def report(pa, pb):
         if XA is None or XB is None:
             L.append("!! %-46s missing in %s" % (part, "A" if XA is None else "B"))
             continue
-        d, _ = cKDTree(XB).query(XA)
-        row("%s: median distance of A's nodes to B's" % part, float(np.median(d)), 0.5)
+        # B's nodes to A's: a CAE part may keep the nodes of the deleted bone hexes, so A can
+        # have nodes that no element uses (and that B does not write)
+        d, _ = cKDTree(XA).query(XB)
+        row("%s: median distance of B's nodes to A's" % part, float(np.median(d)), 0.5)
         row("%s: 95th percentile of that distance" % part, float(np.percentile(d, 95)), 1.0)
         for name, i in (("A", ia), ("B", ib)):
             if i is not None and (i["t"].any() or i["rot"] is not None):
@@ -210,7 +217,8 @@ def report(pa, pb):
         for k in ("mass", "rotary"):
             ma, mb = A[k].get(part.upper()), B[k].get(part.upper())
             if ma and mb:
-                rel = max(abs(x - y) / max(abs(x), 1e-30) for x, y in zip(ma, mb))
+                ref = max(max(abs(x) for x in ma), 1e-30)   # relative to the largest term
+                rel = max(abs(x - y) / ref for x, y in zip(ma, mb))
                 row("%s %s: max relative difference" % (part, k), rel, 0.02, "")
             elif ma or mb:
                 L.append("!! %s %s: A %s, B %s" % (part, k, ma, mb))
@@ -256,6 +264,9 @@ def report(pa, pb):
     sa, sb = A["settings"], B["settings"]
     for k in sorted(set(sa.get("materials", {})) | set(sb.get("materials", {}))):
         va, vb = sa.get("materials", {}).get(k), sb.get("materials", {}).get(k)
+        if va is None or vb is None:                # defined but not used, e.g. CART_DENS
+            L.append("   material %-20s only in %s" % (k, "B" if va is None else "A"))
+            continue
         L.append("%s material %-20s A %s | B %s" % ("  " if _norm(str(va)) == _norm(str(vb)) else "!!",
                                                   k, va, vb))
     ca = sorted((sa.get("connector") or {}).values())
