@@ -77,7 +77,9 @@ the folders `A`, `B`, `C`, `D`:
   saved in A, B, C and D.
 * STL names: `_FEM-B`, `_FEMB`, `_FEM_B`, with or without `_L` / `_R`, mixed styles allowed.
 * B uses the femur and patella meshes of A's own job (`mesh: from_inp` in B's
-  `pfj_case.yaml`): A and B have the same mesh, so B vs A tests only the automatic set-up.
+  `pfj_case.yaml`): A and B have the same mesh and the same articular contact surfaces
+  (A's `CARTILAGEART` faces), so B vs A tests only the automatic set-up. The A-vs-B job
+  check also compares those faces and the contact definitions.
   B also copies A's run settings: reference points, masses and rotary inertias of femur and
   patella, mass scaling of each step, tibia load (value and step), connector loads (value
   and amplitude) and amplitudes that the template does not have.

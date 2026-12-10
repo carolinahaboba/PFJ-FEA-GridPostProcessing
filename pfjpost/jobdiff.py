@@ -8,6 +8,8 @@ Compares what decides the result, all in assembly (placed) coordinates:
   * MPFL wire ends, tibial plane (point and normal)
   * steps (time, mass scaling, bulk viscosity), amplitudes, boundary conditions and loads
   * materials, connector stiffness, contact stiffness
+  * the articular contact surfaces (CARTILAGEART faces of femur and patella) and the contact
+    definitions (inclusions, property and initialization assignments, interaction properties)
 Lines marked "!!" are differences larger than the tolerance.
 """
 import argparse
@@ -21,6 +23,7 @@ from scipy.spatial import cKDTree
 from .pfj_link import pfj
 
 _ip = pfj("inp_parts")
+_mesh = pfj("mesh")
 
 
 # --------------------------------------------------------------------------- reading
@@ -43,8 +46,9 @@ def _norm(s):
 
 def read(path):
     d = _ip.parse(path)
-    extra = {"rp": {}, "mass": {}, "rotary": {}, "steps": [], "amp": {}, "blocks": {}}
-    part = step = None
+    extra = {"rp": {}, "mass": {}, "rotary": {}, "steps": [], "amp": {}, "blocks": {},
+             "contact": [], "path": path}
+    part = step = sint = None
     key = None
     buf = []
 
@@ -62,6 +66,11 @@ def read(path):
             extra["rp"][name] = int(buf[0].split(",")[0])
         elif kind in ("mass", "rotary") and buf:
             extra[kind][name] = [float(x) for x in buf[0].split(",") if x.strip()]
+        elif kind == "contact":
+            owner = (sint + ":") if sint and name.upper().startswith(("*FRICTION", "*SURFACE B")) \
+                else ""
+            extra["contact"].append(owner + _norm(name) + "|"
+                                    + "|".join(sorted(_norm(l) for l in buf)))
         elif kind == "dyn" and buf:
             extra["steps"][-1]["time"] = buf[0].strip()
         elif kind == "bulk" and buf:
@@ -100,6 +109,14 @@ def read(path):
                     key = ("bulk", None)
                 elif step and (u.startswith("*FIXED MASS SCALING") or u.startswith("*VARIABLE MASS")):
                     extra["steps"][-1]["mass_scaling"] = _norm(line)
+                elif u.startswith(("*CONTACT INCLUSIONS", "*CONTACT EXCLUSIONS",
+                                   "*CONTACT PROPERTY ASSIGNMENT", "*CONTACT INITIALIZATION",
+                                   "*CONTACT CLEARANCE", "*CONTACT CONTROLS", "*CONTACT PAIR",
+                                   "*SURFACE INTERACTION", "*FRICTION", "*SURFACE BEHAVIOR")):
+                    if u.startswith("*SURFACE INTERACTION"):
+                        sint = _norm(re.search(r"NAME\s*=\s*(\"[^\"]+\"|[^,]+)", line, re.I)
+                                     .group(1).strip('"'))
+                    key = ("contact", line.strip())
                 elif u.startswith(("*BOUNDARY", "*CLOAD", "*CONNECTOR LOAD", "*CONNECTOR MOTION",
                                    "*INITIAL CONDITIONS")):
                     key = ("block", line.strip())
@@ -155,6 +172,24 @@ def _wire_ends(d):
     return out
 
 
+def _art_faces(d, part):
+    """Centres of the CARTILAGEART faces of femur / patella, in assembly coordinates (None if
+    the part or the surface cannot be read)."""
+    try:
+        p = _mesh.from_job_inp(d["path"], part)
+    except (ValueError, KeyError, StopIteration):
+        return None
+    if not getattr(p, "art_from_job", False):
+        return None
+    row = {int(e): i for i, e in enumerate(p.cart[:, 0])}
+    C = [p.coords(p.cart[[row[int(e)] for e in ids], 1:][:, list(_mesh.HEX_FACES[f])]
+                  .ravel()).reshape(-1, 4, 3).mean(1)
+         for f, ids in p.cart_art.items() if len(ids)]
+    C = np.vstack(C) if C else np.zeros((0, 3))
+    _, inst = _ip._inst_of(d, part)
+    return _ip._place(inst, C) if inst else C
+
+
 # --------------------------------------------------------------------------- report
 def report(pa, pb):
     A, B = read(pa), read(pb)
@@ -206,6 +241,24 @@ def report(pa, pb):
             min(np.linalg.norm(np.array(x) - np.array(y), axis=1).max() for y in wb) for x in wa)), 1.0)
     else:
         L.append("!! MPFL wires: A %d, B %d" % (len(wa), len(wb)))
+
+    L += ["", "CONTACT SURFACES (CARTILAGEART faces, matched by face centre within 0.01 mm)"]
+    for part in ("Femur", "Patella"):
+        fa, fb = _art_faces(A, part), _art_faces(B, part)
+        if fa is None or fb is None:
+            L.append("!! %s CARTILAGEART: not readable in %s" % (part, "A" if fa is None else "B"))
+            continue
+        na = int((cKDTree(fb).query(fa)[0] > 0.01).sum()) if len(fb) else len(fa)
+        nb = int((cKDTree(fa).query(fb)[0] > 0.01).sum()) if len(fa) else len(fb)
+        L.append("%s %s CARTILAGEART: A %d faces, B %d faces; %d of A's not in B, %d of B's "
+                 "not in A" % ("!!" if na or nb else "  ", part, len(fa), len(fb), na, nb))
+    ca, cb = sorted(A["contact"]), sorted(B["contact"])
+    if ca == cb:
+        L.append("   contact definitions: identical (%d blocks)" % len(ca))
+    for x in sorted(set(ca) - set(cb)):
+        L.append("!! contact only in A: %s" % x[:160])
+    for x in sorted(set(cb) - set(ca)):
+        L.append("!! contact only in B: %s" % x[:160])
 
     L += ["", "RIGID BODIES"]
     for part in ("Femur", "Patella", "Tibia"):
